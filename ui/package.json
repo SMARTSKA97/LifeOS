@@ -1,0 +1,26 @@
+{
+  "name": "lifeos-ui",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "ng serve",
+    "build": "ng build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@angular/common": "20.3.35",
+    "@angular/core": "20.3.35",
+    "@angular/forms": "^20.3.35",
+    "@angular/platform-browser": "20.3.35",
+    "@angular/router": "^20.3.35",
+    "primeicons": "7.0.0",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@angular/build": "20.3.43",
+    "@angular/cli": "20.3.43",
+    "@angular/compiler": "20.3.35",
+    "@angular/compiler-cli": "20.3.35",
+    "typescript": "5.9.3"
+  }
+}

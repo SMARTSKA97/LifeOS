@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/Domain/LifeOS.Identity.Domain.csproj" />
+  <Project Path="src/Application/LifeOS.Identity.Application.csproj" />
+  <Project Path="src/Infrastructure/LifeOS.Identity.Infrastructure.csproj" />
+  <Project Path="src/Presentation/LifeOS.Identity.csproj" />
+  <Project Path="tests/LifeOS.Identity.Tests/LifeOS.Identity.Tests.csproj" />
+</Solution>

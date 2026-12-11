@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LifeOS.Identity.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Application/LifeOS.Identity.Application.csproj" />
+    <ProjectReference Include="../Infrastructure/LifeOS.Identity.Infrastructure.csproj" />
+    <PackageReference Include="OpenIddict.Server.AspNetCore" Version="7.10.1" />
+  </ItemGroup>
+</Project>

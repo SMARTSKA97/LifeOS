@@ -1,0 +1,281 @@
+<div class="pub">
+  <!-- ═════════ HERO ═════════ -->
+  <section class="pub-hero">
+    <div class="hero-bg" aria-hidden="true">
+      <div class="hero-grid-bg"></div>
+      <div class="hero-orb orb-a"></div>
+      <div class="hero-orb orb-b"></div>
+    </div>
+    <div class="wrap pub-content">
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow reveal is-in"><span class="dot"></span>One hub for finance, health &amp; intentional living</span>
+          <h1 id="home-title">Your whole life. <span class="grad-text">One unified OS.</span></h1>
+          <p class="intro">
+            LifeOS brings every pillar of self-improvement into one calm workspace—starting with Finplanner today, HealthOS next, and endless possibilities ahead. Each app is independently deployed and seamlessly connected by one sign-in.
+          </p>
+          <div class="actions">
+            @if (appsHref) {
+              <a class="button button-primary" [href]="appsHref">Open My apps <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+            } @else {
+              <a class="button button-primary" routerLink="/register">Create account <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+              <a class="button button-secondary" routerLink="/login">Sign in</a>
+            }
+            <a class="button button-secondary" routerLink="/features">Explore platform</a>
+          </div>
+          <div class="trust-row">
+            <span><i class="pi pi-check-circle" aria-hidden="true"></i>Finplanner live</span>
+            <span><i class="pi pi-check-circle" aria-hidden="true"></i>HealthOS coming</span>
+            <span><i class="pi pi-check-circle" aria-hidden="true"></i>Independently deployed</span>
+          </div>
+        </div>
+
+        <!-- Interactive LifeOS Hub Preview -->
+        <div class="pub-mock-wrap">
+          <div class="pub-chip-float f2" aria-hidden="true">
+            <span class="ico chip-emerald"><i class="pi pi-wallet"></i></span>
+            <span>Finplanner · Live<small>Independent finance deployment</small></span>
+          </div>
+          <section class="preview" aria-label="LifeOS hub preview">
+            <div class="preview-heading">
+              <div class="preview-brand">
+                <span class="brand-icon"><i class="pi pi-sparkles" aria-hidden="true"></i></span>
+                <span>LifeOS<br><small>Unified Hub</small></span>
+              </div>
+              <span class="preview-caption">Interactive preview</span>
+            </div>
+            <div class="preview-main">
+              <div class="preview-tabs" role="group" aria-label="Preview views">
+                @for (view of previewViews; track view.id) {
+                  <button type="button" [attr.aria-pressed]="preview().id === view.id" (click)="preview.set(view)">
+                    <i class="pi" [class]="view.icon" aria-hidden="true"></i>{{ view.label }}
+                  </button>
+                }
+              </div>
+              <div class="preview-panel" aria-live="polite">
+                <h2>{{ preview().title }}</h2>
+                <p>{{ preview().description }}</p>
+                <div class="preview-rows">
+                  @for (row of preview().rows; track row.title) {
+                    <div class="preview-row">
+                      <span class="preview-icon" [class.alternate]="!row.available">
+                        <i class="pi" [class]="row.icon" aria-hidden="true"></i>
+                      </span>
+                      <div class="preview-row-copy">
+                        <strong>{{ row.title }}</strong>
+                        <small>{{ row.detail }}</small>
+                      </div>
+                      <span class="preview-status" [class.is-active]="row.available">{{ row.status }}</span>
+                    </div>
+                  }
+                </div>
+              </div>
+              <div class="pub-bars" aria-hidden="true">
+                @for (h of bars; track $index) {
+                  <i [style.height.%]="h" [style.animation-delay.ms]="$index * 90"></i>
+                }
+              </div>
+            </div>
+          </section>
+          <div class="pub-chip-float f1" aria-hidden="true">
+            <span class="ico chip-sky"><i class="pi pi-heart"></i></span>
+            <span>HealthOS · Next<small>Training, sleep &amp; recovery</small></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ MARQUEE ═════════ -->
+  <div class="marquee" aria-hidden="true">
+    <div class="marquee-track">
+      @for (m of marquee; track $index) {
+        <span><i class="pi" [class]="m[0]"></i>{{ m[1] }}</span>
+      }
+    </div>
+  </div>
+
+  <!-- ═════════ ARCHITECTURE / VISION ═════════ -->
+  <section class="pub-section">
+    <div class="wrap">
+      <div class="pub-center" appReveal>
+        <span class="eyebrow">The Vision</span>
+        <h2 class="pub-h2">One hub, <span class="grad-text">independently deployed apps</span></h2>
+        <p class="intro pub-center-lead">
+          Life isn’t a single spreadsheet or tracker. Each domain gets its own purpose-built app and deployment, unified through one calm launcher and seamless SSO.
+        </p>
+      </div>
+      <div class="pub-formula">
+        @for (item of architectureSteps; track item.step; let i = $index; let last = $last) {
+          <div class="pub-step" [class.result]="last" [appReveal]="i * 80">
+            <small>{{ item.step }}</small>
+            <b>{{ item.title }}</b>
+            <p>{{ item.body }}</p>
+            @if (!last) {
+              <span class="op" aria-hidden="true">→</span>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ BENTO PILLARS ═════════ -->
+  <section class="pub-section pub-section-tight">
+    <div class="wrap">
+      <div class="pub-center" appReveal>
+        <span class="eyebrow">Life Pillars</span>
+        <h2 class="pub-h2">Built to grow with every part of your life</h2>
+        <p class="intro pub-center-lead">Start with financial clarity today. Expand into health, habits, and new modules tomorrow.</p>
+      </div>
+      <div class="pub-bento">
+        <article class="pub-tile w3" appSpotlight appReveal="0" style="--tile:#10b981">
+          <div class="pub-ico"><i class="pi pi-wallet" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">Finplanner · Finance</h3>
+          <p>Live today. Know what you can really spend across bank accounts, credit cards, EMIs, recurring bills, goals, and shared splits.</p>
+          <ul>
+            <li><i class="pi pi-circle-fill" aria-hidden="true"></i>Separately deployed at <code>/finance</code></li>
+            <li><i class="pi pi-circle-fill" aria-hidden="true"></i>Health score, insights &amp; bulk entry</li>
+          </ul>
+          <span class="pub-tag">Live now</span>
+        </article>
+        <article class="pub-tile w3" appSpotlight appReveal="90" style="--tile:#38bdf8">
+          <div class="pub-ico"><i class="pi pi-heart" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">HealthOS · Health &amp; Training</h3>
+          <p>Coming next. Track workouts, recovery, sleep, and wellness—owning its own data and integrations like Intervals.icu.</p>
+          <ul>
+            <li><i class="pi pi-circle-fill" aria-hidden="true"></i>Dedicated health database &amp; API</li>
+            <li><i class="pi pi-circle-fill" aria-hidden="true"></i>Instant sign-in with your LifeOS account</li>
+          </ul>
+        </article>
+        <article class="pub-tile w2" appSpotlight appReveal="0" style="--tile:#818cf8">
+          <div class="pub-ico"><i class="pi pi-compass" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">Habits &amp; Focus</h3>
+          <p>Future modules for daily rituals, deep-work blocks, and personal reflection—connecting intention with execution.</p>
+        </article>
+        <article class="pub-tile w2" appSpotlight appReveal="90" style="--tile:#f59e0b">
+          <div class="pub-ico"><i class="pi pi-comments" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">Shared Feedback Hub</h3>
+          <p>One place to share ideas, track bugs, and shape the roadmap across every app in your LifeOS ecosystem.</p>
+        </article>
+        <article class="pub-tile w2" appSpotlight appReveal="180" style="--tile:#ec4899">
+          <div class="pub-ico"><i class="pi pi-chart-line" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">Cross-Life Insights</h3>
+          <p>Opt-in connections across pillars so you can see how energy, habits, and finances support each other.</p>
+        </article>
+        <article class="pub-tile w4" appSpotlight appReveal="0" style="--tile:#14b8a6">
+          <div class="pub-ico"><i class="pi pi-sparkles" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">Seamless SSO as the foundation</h3>
+          <p>SSO isn’t the product—it’s the quiet foundation. OAuth 2.1 with S256 PKCE, verified email OTPs, and isolated HttpOnly app sessions keep every independently deployed app effortless to open.</p>
+          <span class="pub-tag">One account · Endless apps</span>
+        </article>
+        <article class="pub-tile w2" appSpotlight appReveal="90" style="--tile:#a78bfa">
+          <div class="pub-ico"><i class="pi pi-bolt" aria-hidden="true"></i></div>
+          <h3 class="pub-h3">Endless Possibilities</h3>
+          <p>New life pillars plug into the same hub without touching or slowing down existing apps.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ HUB SPOTLIGHT ═════════ -->
+  <section class="pub-section pub-section-tight">
+    <div class="wrap pub-split">
+      <div appReveal>
+        <span class="eyebrow">Modular Ecosystem</span>
+        <h2 class="pub-h2">Specialized depth, <span class="grad-text">unified experience</span></h2>
+        <p class="intro">Every part of your life deserves software built specifically for it—without feeling fragmented.</p>
+        <ul class="pub-list">
+          <li><i class="pi pi-check-circle" aria-hidden="true"></i><span><b>Independent deployments.</b> Finplanner and HealthOS ship updates on their own schedules.</span></li>
+          <li><i class="pi pi-check-circle" aria-hidden="true"></i><span><b>One account everywhere.</b> Sign in once and switch between apps from My Apps.</span></li>
+          <li><i class="pi pi-check-circle" aria-hidden="true"></i><span><b>Built for longevity.</b> Clean boundaries keep your data organized as new pillars arrive.</span></li>
+        </ul>
+        <div class="actions">
+          @if (appsHref) {
+            <a class="button button-secondary" [href]="appsHref">Open My apps <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          } @else {
+            <a class="button button-secondary" routerLink="/apps">Open My apps <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          }
+          <a class="button button-secondary" routerLink="/roadmap">View roadmap</a>
+        </div>
+      </div>
+
+      <div class="pub-card-lg" appReveal="120">
+        <div class="pub-card-lg-head">
+          <b>LifeOS Hub</b>
+          <span class="status is-available">Unified Launcher</span>
+        </div>
+        @for (app of lifePillars; track app.name) {
+          <div class="pub-row">
+            <span class="pub-avatar" [style.background]="app.tone"><i class="pi" [class]="app.icon" aria-hidden="true"></i></span>
+            <span class="grow">
+              <b>{{ app.name }}</b>
+              <small>{{ app.detail }}</small>
+            </span>
+            <span class="status" [class.is-available]="app.active">{{ app.status }}</span>
+          </div>
+        }
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ HOW IT WORKS ═════════ -->
+  <section class="pub-section pub-section-tight">
+    <div class="wrap">
+      <div class="pub-center" appReveal>
+        <span class="eyebrow">How it works</span>
+        <h2 class="pub-h2">Start in minutes, grow for years</h2>
+      </div>
+      <div class="pub-steps">
+        <div class="pub-how" appReveal="0">
+          <h3 class="pub-h3">Create one LifeOS account</h3>
+          <p>Verify your email once and set your passphrase. That single identity is your key to the entire platform.</p>
+        </div>
+        <div class="pub-how" appReveal="100">
+          <h3 class="pub-h3">Launch Finplanner today</h3>
+          <p>Open Finplanner from My Apps to manage cashflow, credit cards, EMIs, and shared expenses immediately.</p>
+        </div>
+        <div class="pub-how" appReveal="200">
+          <h3 class="pub-h3">Unlock new life apps</h3>
+          <p>As HealthOS and future modules deploy, they appear right in your hub—ready to open with zero extra signup.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ FAQ ═════════ -->
+  <section class="pub-section pub-section-tight">
+    <div class="wrap">
+      <div class="pub-center" appReveal>
+        <span class="eyebrow">FAQ</span>
+        <h2 class="pub-h2">Good questions</h2>
+      </div>
+      <div class="pub-faq">
+        @for (f of faqs; track f.q) {
+          <details appReveal>
+            <summary>{{ f.q }}</summary>
+            <p>{{ f.a }}</p>
+          </details>
+        }
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ FINAL CTA ═════════ -->
+  <section class="pub-section pub-section-tight">
+    <div class="wrap">
+      <div class="pub-cta" appReveal>
+        <h2 class="pub-h2">One calm hub.<br><span class="grad-text">Endless possibilities for your life.</span></h2>
+        <p class="intro pub-center-lead">Start with Finplanner today and be ready for HealthOS and every pillar that follows.</p>
+        <div class="actions pub-cta-actions">
+          @if (appsHref) {
+            <a class="button button-primary" [href]="appsHref">Open My apps <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          } @else {
+            <a class="button button-primary" routerLink="/register">Create account <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          }
+          <a class="button button-secondary" routerLink="/roadmap">See the roadmap</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>

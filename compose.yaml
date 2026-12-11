@@ -1,0 +1,59 @@
+name: lifeos-local
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lifeos_finance
+      POSTGRES_USER: lifeos_local
+      POSTGRES_PASSWORD: lifeos-local-postgres
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/lifeos.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lifeos_local -d lifeos_finance"]
+      interval: 2s
+      timeout: 4s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 4s
+      retries: 20
+  migrate:
+    image: flyway/flyway:11
+    profiles: ["tools"]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/lifeos_finance
+      FLYWAY_USER: lifeos_local
+      FLYWAY_PASSWORD: lifeos-local-postgres
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+      FLYWAY_SCHEMAS: public
+    volumes:
+      - ../api/db/migrations:/flyway/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: migrate
+  migrate-identity:
+    image: flyway/flyway:11
+    profiles: ["tools"]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/lifeos_identity
+      FLYWAY_USER: lifeos_local
+      FLYWAY_PASSWORD: lifeos-local-postgres
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+      FLYWAY_SCHEMAS: public
+    volumes:
+      - ./db/migrations:/flyway/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: migrate
+volumes:
+  database:

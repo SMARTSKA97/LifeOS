@@ -1,0 +1,31 @@
+<header class="site-header">
+  <div class="header-inner wrap">
+    <a class="wordmark" routerLink="/">
+      <span class="brand-icon"><i class="pi pi-sparkles" aria-hidden="true"></i></span>
+      <span>LifeOS</span>
+    </a>
+    <nav aria-label="Main navigation">
+      @for (link of navigation; track link.path) {
+        <a [routerLink]="link.path" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">{{ link.label }}</a>
+      }
+    </nav>
+    <div class="header-actions">
+      <button
+        class="icon-button"
+        type="button"
+        (click)="theme.toggle()"
+        [attr.aria-label]="theme.dark() ? 'Switch to light theme' : 'Switch to dark theme'">
+        <i class="pi" [class.pi-sun]="theme.dark()" [class.pi-moon]="!theme.dark()" aria-hidden="true"></i>
+      </button>
+      @if (appsHref) {
+        <a class="button button-primary header-cta" [href]="appsHref">
+          My apps <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
+        </a>
+      } @else {
+        <a class="button button-primary header-cta" routerLink="/apps" routerLinkActive="is-active">
+          My apps <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
+        </a>
+      }
+    </div>
+  </div>
+</header>

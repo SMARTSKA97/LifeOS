@@ -1,0 +1,169 @@
+<lifeos-auth-shell
+  headline="Create your\nLifeOS account."
+  subtitle="Verify your email once and access Finplanner and future LifeOS apps.">
+  <h1 id="sign-in-title">Create account</h1>
+  <p class="auth-lead">Step {{ step() }} of 4 · {{ steps[step() - 1].label }}</p>
+
+  <div class="stepper" aria-label="Registration steps">
+    <div class="stepper-track">
+      <div class="stepper-fill" [style.width]="progressWidth()"></div>
+    </div>
+    @for (item of steps; track item.id) {
+      <div class="stepper-step" [class.is-active]="step() === item.id" [class.is-done]="step() > item.id">
+        <span class="stepper-dot">
+          @if (step() > item.id) {
+            <i class="pi pi-check" aria-hidden="true"></i>
+          } @else {
+            {{ item.id }}
+          }
+        </span>
+        <small>{{ item.label }}</small>
+      </div>
+    }
+  </div>
+
+  @if (errorMessage(); as message) {
+    <p class="form-error" role="alert">{{ message }}</p>
+  }
+  @if (statusMessage(); as status) {
+    <p class="form-info" role="status">{{ status }}</p>
+  }
+
+  <form [formGroup]="form">
+    @if (step() === 1) {
+      <label>
+        Full name
+        <input formControlName="name" autocomplete="name" placeholder="e.g. Ada Lovelace" maxlength="100">
+      </label>
+      @if (form.controls.name.invalid && form.controls.name.touched) {
+        <small class="field-error">Enter your full name (max 100 characters).</small>
+      }
+
+      <label>
+        Date of birth
+        <input formControlName="dateOfBirth" type="date" autocomplete="bday">
+      </label>
+      @if (form.controls.dateOfBirth.invalid && form.controls.dateOfBirth.touched) {
+        <small class="field-error">Date of birth is required.</small>
+      }
+
+      <button class="button button-primary sign-in-submit" type="button" (click)="nextFromBasic()">
+        Continue <i class="pi pi-arrow-right" aria-hidden="true"></i>
+      </button>
+    } @else if (step() === 2) {
+      <label>
+        Email address
+        <input formControlName="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="254">
+      </label>
+      @if (form.controls.email.hasError('taken')) {
+        <small class="field-error">An account with this email already exists.</small>
+      } @else if (form.controls.email.invalid && form.controls.email.touched) {
+        <small class="field-error">Enter a valid email address.</small>
+      }
+
+      <label>
+        Username
+        <input
+          formControlName="userName"
+          autocomplete="username"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="3–32 characters"
+          maxlength="32">
+      </label>
+      @if (form.controls.userName.hasError('taken')) {
+        <small class="field-error">This username is already taken.</small>
+      } @else if (form.controls.userName.invalid && form.controls.userName.touched) {
+        <small class="field-error">Use 3–32 letters, digits, dots, underscores, or hyphens.</small>
+      }
+
+      <div class="step-actions">
+        <button class="button button-secondary" type="button" (click)="step.set(1)">Back</button>
+        <button class="button button-primary" type="button" (click)="nextFromAccount()">
+          Continue <i class="pi pi-arrow-right" aria-hidden="true"></i>
+        </button>
+      </div>
+    } @else if (step() === 3) {
+      <label>
+        Password
+        <div class="password-field">
+          <input
+            formControlName="password"
+            [type]="showPassword() ? 'text' : 'password'"
+            autocomplete="new-password"
+            minlength="15"
+            maxlength="128">
+          <button
+            class="password-toggle"
+            type="button"
+            (click)="showPassword.set(!showPassword())"
+            [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'">
+            <i class="pi" [class.pi-eye-slash]="showPassword()" [class.pi-eye]="!showPassword()" aria-hidden="true"></i>
+          </button>
+        </div>
+      </label>
+      <small class="field-hint">Use at least 15 characters (NIST SP 800-63B).</small>
+
+      <label>
+        Confirm password
+        <input
+          formControlName="confirmation"
+          [type]="showPassword() ? 'text' : 'password'"
+          autocomplete="new-password"
+          maxlength="128">
+      </label>
+
+      <div class="step-actions">
+        <button class="button button-secondary" type="button" (click)="step.set(2)">Back</button>
+        <button
+          class="button button-primary"
+          type="button"
+          (click)="initiate()"
+          [disabled]="submitting()"
+          [attr.aria-busy]="submitting()">
+          {{ submitting() ? 'Sending code…' : 'Send verification code' }}
+          <i class="pi pi-envelope" aria-hidden="true"></i>
+        </button>
+      </div>
+    } @else {
+      <label>
+        6-digit verification code
+        <input
+          [formControl]="otpControl"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="6"
+          placeholder="000000"
+          class="otp-input">
+      </label>
+      <small class="field-hint">Sent to {{ form.controls.email.value }} · expires in 10 minutes.</small>
+
+      <button
+        class="button button-primary sign-in-submit"
+        type="button"
+        (click)="verifyOtp()"
+        [disabled]="verifying()"
+        [attr.aria-busy]="verifying()">
+        {{ verifying() ? 'Verifying…' : 'Verify & create account' }}
+        <i class="pi pi-check" aria-hidden="true"></i>
+      </button>
+
+      <div class="auth-meta-row">
+        <button class="text-link-button" type="button" (click)="step.set(3)">Edit details</button>
+        <button
+          class="text-link-button"
+          type="button"
+          [disabled]="resendCountdown() > 0 || submitting()"
+          (click)="resendCode()">
+          {{ resendCountdown() > 0 ? 'Resend in ' + resendCountdown() + 's' : 'Resend code' }}
+        </button>
+      </div>
+    }
+  </form>
+
+  <p class="account-switch">
+    Already have an account?
+    <a routerLink="/login" [queryParams]="returnUrl ? { returnUrl } : {}">Sign in</a>
+  </p>
+</lifeos-auth-shell>

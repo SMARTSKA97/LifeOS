@@ -1,0 +1,25 @@
+<a class="skip-link" href="#auth-main">Skip to form</a>
+<main class="auth-shell" id="auth-main">
+  <section class="auth-context">
+    <a class="wordmark" [href]="portalUrl">
+      <span class="brand-icon"><i class="pi pi-sparkles" aria-hidden="true"></i></span>
+      <span>LifeOS</span>
+    </a>
+    <div>
+      <h2>{{ headline() }}</h2>
+      <p>{{ subtitle() }}</p>
+    </div>
+    <p class="auth-note"><i class="pi pi-shield" aria-hidden="true"></i> OAuth 2.1 · S256 PKCE · Verified Identity</p>
+  </section>
+
+  <section class="sign-in">
+    <button
+      class="icon-button auth-theme"
+      type="button"
+      (click)="theme.toggle()"
+      [attr.aria-label]="theme.dark() ? 'Switch to light theme' : 'Switch to dark theme'">
+      <i class="pi" [class.pi-sun]="theme.dark()" [class.pi-moon]="!theme.dark()" aria-hidden="true"></i>
+    </button>
+    <ng-content />
+  </section>
+</main>

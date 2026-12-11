@@ -1,0 +1,63 @@
+<lifeos-auth-shell>
+  <h1 id="sign-in-title">Sign in</h1>
+  <p class="auth-lead">Continue to your LifeOS account with your username or email.</p>
+
+  @if (errorMessage(); as message) {
+    <p class="form-error" role="alert">{{ message }}</p>
+  }
+
+  @if (formReady()) {
+    <form [formGroup]="form" (ngSubmit)="submit()">
+      <label>
+        Username or email
+        <input
+          formControlName="identifier"
+          autocomplete="username"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
+          [attr.aria-invalid]="errorMessage() || (form.controls.identifier.invalid && form.controls.identifier.touched) ? 'true' : null">
+      </label>
+
+      <label>
+        Password
+        <div class="password-field">
+          <input
+            formControlName="password"
+            [type]="showPassword() ? 'text' : 'password'"
+            autocomplete="current-password"
+            [attr.aria-invalid]="errorMessage() || (form.controls.password.invalid && form.controls.password.touched) ? 'true' : null">
+          <button
+            class="password-toggle"
+            type="button"
+            (click)="showPassword.set(!showPassword())"
+            [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'">
+            <i class="pi" [class.pi-eye-slash]="showPassword()" [class.pi-eye]="!showPassword()" aria-hidden="true"></i>
+          </button>
+        </div>
+      </label>
+
+      <div class="auth-meta-row">
+        <a routerLink="/forgot-password" [queryParams]="returnUrl ? { returnUrl } : {}">Forgot password?</a>
+      </div>
+
+      <button
+        class="button button-primary sign-in-submit"
+        type="submit"
+        [disabled]="submitting()"
+        [attr.aria-busy]="submitting()">
+        {{ submitting() ? 'Signing in…' : 'Continue' }}
+        <i class="pi pi-arrow-right" aria-hidden="true"></i>
+      </button>
+    </form>
+  } @else if (formUnavailable()) {
+    <p role="alert" class="form-error">The sign-in form could not load. Reload this page to try again.</p>
+  } @else {
+    <p role="status">Loading form…</p>
+  }
+
+  <p class="account-switch">
+    New to LifeOS?
+    <a routerLink="/register" [queryParams]="returnUrl ? { returnUrl } : {}">Create account</a>
+  </p>
+</lifeos-auth-shell>

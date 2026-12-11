@@ -1,0 +1,65 @@
+<div class="pub">
+  <section class="wrap inner-page">
+    <div class="page-head" appReveal>
+      <span class="eyebrow"><span class="dot"></span>{{ page.label }}</span>
+      <h1>{{ page.heading }}</h1>
+      <p class="intro">{{ page.intro }}</p>
+    </div>
+
+    @if (isRoadmap) {
+      <div class="filters" role="group" aria-label="Filter roadmap" appReveal="80">
+        @for (filter of roadmapFilters; track filter) {
+          <button type="button" (click)="roadmapFilter.set(filter)" [attr.aria-pressed]="roadmapFilter() === filter">
+            {{ filter }}
+          </button>
+        }
+      </div>
+    }
+
+    <section class="pub-bento topics-bento" [attr.aria-label]="page.label">
+      @for (topic of topics(); track topic.title; let i = $index) {
+        <article
+          class="pub-tile w3"
+          appSpotlight
+          [appReveal]="i * 70"
+          [style.--tile]="toneColor(topic.tone)">
+          <div class="card-top">
+            <span class="feature-icon" [class]="topic.tone">
+              <i class="pi" [class]="topic.icon" aria-hidden="true"></i>
+            </span>
+            @if (topic.availability) {
+              <span
+                class="status"
+                [class.is-available]="topic.availability === 'Available'"
+                [class.is-soon]="topic.availability === 'Coming Soon'">
+                {{ topic.availability }}
+              </span>
+            }
+          </div>
+          <h2 class="pub-h3">{{ topic.title }}</h2>
+          <p>{{ topic.body }}</p>
+          @if (topic.highlights?.length) {
+            <ul class="topic-highlights">
+              @for (item of topic.highlights; track item) {
+                <li><i class="pi pi-circle-fill" aria-hidden="true"></i>{{ item }}</li>
+              }
+            </ul>
+          }
+        </article>
+      }
+    </section>
+
+    <div class="pub-cta inner-cta" appReveal>
+      <h2 class="pub-h2">Ready to explore <span class="grad-text">LifeOS</span>?</h2>
+      <p class="intro pub-center-lead">Open Finplanner today with one LifeOS account—and be ready as HealthOS and new life pillars arrive.</p>
+      <div class="actions pub-cta-actions">
+        @if (appsHref) {
+          <a class="button button-primary" [href]="appsHref">Open My apps <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+        } @else {
+          <a class="button button-primary" routerLink="/register">Create account <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+        }
+        <a class="button button-secondary" routerLink="/">Back to overview</a>
+      </div>
+    </div>
+  </section>
+</div>

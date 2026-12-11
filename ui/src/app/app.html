@@ -1,0 +1,10 @@
+@if (isAuthRoute()) {
+  <router-outlet />
+} @else {
+  <a class="skip-link" href="#main">Skip to content</a>
+  <lifeos-header />
+  <main class="portal" id="main">
+    <router-outlet />
+  </main>
+  <lifeos-footer />
+}

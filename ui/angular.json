@@ -1,0 +1,49 @@
+{
+  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": { "analytics": false },
+  "projects": {
+    "lifeos": {
+      "projectType": "application",
+      "root": "",
+      "sourceRoot": "src",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist/lifeos",
+            "browser": "src/main.ts",
+            "index": "src/index.html",
+            "tsConfig": "tsconfig.json",
+            "styles": ["node_modules/primeicons/primeicons.css", "src/styles.css"],
+            "deployUrl": "/portal-assets/",
+            "optimization": { "scripts": true, "styles": { "inlineCritical": false } },
+            "outputHashing": "all"
+          },
+          "configurations": {
+            "development": {
+              "optimization": false,
+              "outputHashing": "none",
+              "sourceMap": true,
+              "deployUrl": "/",
+              "fileReplacements": [
+                {
+                  "replace": "src/portal-origin.ts",
+                  "with": "src/portal-origin.development.ts"
+                }
+              ]
+            }
+          }
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "buildTarget": "lifeos:build:development",
+            "host": "localhost",
+            "port": 4300
+          }
+        }
+      }
+    }
+  }
+}
