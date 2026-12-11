@@ -1,0 +1,194 @@
+<div class="pub">
+  <section class="wrap inner-page">
+    <div class="page-head" appReveal>
+      <span class="eyebrow"><span class="dot"></span>LifeOS Control Center</span>
+      <h1>Account &amp; Hub Settings</h1>
+      <p class="intro">
+        Manage your global preferences, 2FA, screen-lock passcode, active devices, and encrypted per-app credentials.
+      </p>
+    </div>
+
+    @if (message(); as ok) {
+      <p class="form-info" role="status" style="margin-top:20px">{{ ok }}</p>
+    }
+    @if (errorMessage(); as err) {
+      <p class="form-error" role="alert" style="margin-top:20px">{{ err }}</p>
+    }
+
+    @if (loading()) {
+      <p role="status">Loading your LifeOS session…</p>
+    } @else if (!user()) {
+      <div class="pub-cta inner-cta" appReveal>
+        <h2 class="pub-h2">Sign in to manage settings</h2>
+        <p class="intro pub-center-lead">Your LifeOS account holds your profile, 2FA, sessions, and encrypted app credentials.</p>
+        <div class="actions pub-cta-actions">
+          <a class="button button-primary" routerLink="/login">Sign in <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          <a class="button button-secondary" routerLink="/register">Create account</a>
+        </div>
+      </div>
+    } @else {
+      <div class="pub-bento topics-bento">
+        <!-- Profile & Global Preferences -->
+        <article class="pub-tile w3" appSpotlight appReveal="0" style="--tile:#10b981">
+          <div class="card-top">
+            <span class="feature-icon mint"><i class="pi pi-user" aria-hidden="true"></i></span>
+            <span class="status is-available">Identity</span>
+          </div>
+          <h2 class="pub-h3">{{ user()!.name || user()!.userName }}</h2>
+          <p>Username: <strong>{{ user()!.userName }}</strong> @if (user()!.email) { · {{ user()!.email }} }</p>
+
+          <form [formGroup]="prefsForm" (ngSubmit)="savePreferences()" class="settings-form">
+            <label>
+              Default Theme
+              <select formControlName="theme">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            <label>
+              Time Zone
+              <input formControlName="timeZone" placeholder="e.g. Asia/Kolkata">
+            </label>
+            <label>
+              Auto-Lock Timeout (minutes)
+              <input formControlName="lockTimeoutMinutes" type="number" min="0" max="120">
+            </label>
+            <button class="button button-primary" type="submit">Save preferences</button>
+          </form>
+        </article>
+
+        <!-- HealthOS Vault -->
+        <article class="pub-tile w3" appSpotlight appReveal="70" style="--tile:#38bdf8">
+          <div class="card-top">
+            <span class="feature-icon sky"><i class="pi pi-heart" aria-hidden="true"></i></span>
+            <span class="status is-soon">HealthOS Vault</span>
+          </div>
+          <h2 class="pub-h3">Intervals.icu Credentials</h2>
+          <p>Encrypted at rest in LifeOS and accessible only to HealthOS’s backend.</p>
+
+          <form [formGroup]="healthForm" (ngSubmit)="saveHealthOs()" class="settings-form">
+            <label>
+              Intervals.icu Athlete ID
+              @if (maskedValue('intervals_icu_athlete_id'); as current) {
+                <span class="saved-pill">Saved: {{ current }}</span>
+              }
+              <input formControlName="athleteId" placeholder="e.g. i123456" autocomplete="off">
+            </label>
+
+            <label>
+              Intervals.icu API Key
+              @if (maskedValue('intervals_icu_api_key'); as currentKey) {
+                <span class="saved-pill">Saved: {{ currentKey }}</span>
+              }
+              <input formControlName="apiKey" type="password" placeholder="Enter new API key" autocomplete="off">
+            </label>
+
+            <div class="step-actions">
+              @if (maskedValue('intervals_icu_api_key')) {
+                <button class="button button-secondary" type="button" (click)="removeConfig('intervals_icu_api_key')">
+                  Clear key
+                </button>
+              }
+              <button class="button button-primary" type="submit" [disabled]="saving()">
+                {{ saving() ? 'Saving…' : 'Save HealthOS settings' }}
+              </button>
+            </div>
+          </form>
+        </article>
+
+        <!-- TOTP 2FA -->
+        <article class="pub-tile w3" appSpotlight appReveal="140" style="--tile:#818cf8">
+          <div class="card-top">
+            <span class="feature-icon violet"><i class="pi pi-shield" aria-hidden="true"></i></span>
+            <span class="status" [class.is-available]="twoFactor()?.isEnabled">
+              {{ twoFactor()?.isEnabled ? '2FA Enabled' : '2FA Off' }}
+            </span>
+          </div>
+          <h2 class="pub-h3">Authenticator App (TOTP)</h2>
+          @if (twoFactor(); as tf) {
+            @if (!tf.isEnabled) {
+              <p>Add this setup key to your authenticator app, then enter the 6-digit code to enable 2FA:</p>
+              <code class="totp-key">{{ tf.sharedKey }}</code>
+              <form [formGroup]="twoFactorForm" (ngSubmit)="enableTwoFactor()" class="settings-form">
+                <label>
+                  6-digit verification code
+                  <input formControlName="code" inputmode="numeric" maxlength="6" placeholder="000000">
+                </label>
+                <button class="button button-primary" type="submit">Enable 2FA</button>
+              </form>
+            } @else {
+              <p>Two-factor authentication is active. Recovery codes remaining: <strong>{{ tf.recoveryCodesRemaining }}</strong>.</p>
+              <form [formGroup]="twoFactorForm" (ngSubmit)="disableTwoFactor()" class="settings-form">
+                <label>
+                  Enter TOTP or recovery code to disable
+                  <input formControlName="code" placeholder="Verification code">
+                </label>
+                <button class="button button-secondary" type="submit">Disable 2FA</button>
+              </form>
+            }
+          }
+          @if (recoveryCodes().length > 0) {
+            <div class="recovery-box">
+              <strong>Save these recovery codes:</strong>
+              <div class="recovery-grid">
+                @for (code of recoveryCodes(); track code) {
+                  <code>{{ code }}</code>
+                }
+              </div>
+            </div>
+          }
+        </article>
+
+        <!-- Screen-Lock Passcode -->
+        <article class="pub-tile w3" appSpotlight appReveal="210" style="--tile:#f59e0b">
+          <div class="card-top">
+            <span class="feature-icon amber"><i class="pi pi-lock" aria-hidden="true"></i></span>
+            <span class="status" [class.is-available]="hasPasscode()">
+              {{ hasPasscode() ? 'Passcode Set' : 'Not Set' }}
+            </span>
+          </div>
+          <h2 class="pub-h3">Server-Enforced Screen Lock</h2>
+          <p>Locking marks your server session as <code>423 Locked</code>—it cannot be bypassed from DevTools.</p>
+          <form [formGroup]="passcodeForm" (ngSubmit)="savePasscode()" class="settings-form">
+            <label>
+              6-digit Passcode
+              <input formControlName="passcode" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
+            </label>
+            <div class="step-actions">
+              @if (hasPasscode()) {
+                <button class="button button-secondary" type="button" (click)="lockNow()">Lock screen now</button>
+              }
+              <button class="button button-primary" type="submit">Save passcode</button>
+            </div>
+          </form>
+        </article>
+
+        <!-- Active Devices & Sessions -->
+        <article class="pub-tile w6" appSpotlight appReveal="280" style="--tile:#14b8a6">
+          <div class="card-top">
+            <span class="feature-icon mint"><i class="pi pi-desktop" aria-hidden="true"></i></span>
+            <button class="button button-secondary" type="button" (click)="revokeOthers()">Sign out other devices</button>
+          </div>
+          <h2 class="pub-h3">Active Devices &amp; Sessions</h2>
+          <p>Revoking a device triggers OIDC back-channel logout across connected apps.</p>
+          <div class="sessions-list">
+            @for (s of sessions(); track s.sessionId) {
+              <div class="pub-row">
+                <span class="grow">
+                  <b>{{ s.device }} @if (s.isCurrent) { <span class="status is-available">Current</span> }</b>
+                  <small>IP: {{ s.ipAddress }} · Last active: {{ s.lastActiveUtc }}</small>
+                </span>
+                @if (!s.isCurrent) {
+                  <button class="button button-secondary" type="button" (click)="revokeSession(s.sessionId)">Revoke</button>
+                }
+              </div>
+            } @empty {
+              <p class="field-hint">No tracked sessions yet.</p>
+            }
+          </div>
+        </article>
+      </div>
+    }
+  </section>
+</div>

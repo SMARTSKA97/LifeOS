@@ -18,6 +18,9 @@ public enum OtpVerificationStatus
 public interface IUserAccountStore
 {
     Task<bool> TrySignInAsync(string identifier, string password, CancellationToken cancellationToken = default);
+    Task<SignInStatus> SignInWithTwoFactorCheckAsync(string identifier, string password, CancellationToken cancellationToken = default) =>
+        TrySignInAsync(identifier, password, cancellationToken)
+            .ContinueWith(t => t.Result ? SignInStatus.Succeeded : SignInStatus.InvalidCredentials, cancellationToken);
     Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken = default);
     Task<bool> UserNameExistsAsync(string username, CancellationToken cancellationToken = default);
     Task<string?> ValidatePasswordAsync(string username, string email, string password, CancellationToken cancellationToken = default);

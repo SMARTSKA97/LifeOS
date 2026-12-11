@@ -24,10 +24,16 @@ export class LoginComponent implements OnInit {
   readonly submitting = signal(false);
   readonly errorMessage = signal('');
   readonly showPassword = signal(false);
+  readonly needsTwoFactor = signal(false);
+  readonly useRecoveryCode = signal(false);
 
   readonly form = this.fb.nonNullable.group({
     identifier: ['', [Validators.required]],
     password: ['', [Validators.required]]
+  });
+
+  readonly twoFactorForm = this.fb.nonNullable.group({
+    code: ['', [Validators.required]]
   });
 
   ngOnInit(): void {
@@ -55,7 +61,16 @@ export class LoginComponent implements OnInit {
       .signIn(identifier, password, this.returnUrl)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: result => location.replace(result.returnUrl),
+        next: result => {
+          if (result.requiresTwoFactor) {
+            this.submitting.set(false);
+            this.needsTwoFactor.set(true);
+            return;
+          }
+          if (result.returnUrl) {
+            location.replace(result.returnUrl);
+          }
+        },
         error: (error: HttpErrorResponse) => {
           this.form.controls.password.reset();
           this.submitting.set(false);
@@ -66,6 +81,33 @@ export class LoginComponent implements OnInit {
           } else {
             this.errorMessage.set(error.error?.error || 'The sign-in request could not be completed. Try again.');
           }
+        }
+      });
+  }
+
+  submitTwoFactor(): void {
+    if (this.submitting()) return;
+    if (this.twoFactorForm.invalid) {
+      this.twoFactorForm.markAllAsTouched();
+      return;
+    }
+
+    this.submitting.set(true);
+    this.errorMessage.set('');
+
+    this.auth
+      .signInTwoFactor(this.twoFactorForm.controls.code.value.trim(), this.useRecoveryCode(), this.returnUrl)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: result => location.replace(result.returnUrl),
+        error: (error: HttpErrorResponse) => {
+          this.submitting.set(false);
+          this.twoFactorForm.controls.code.reset();
+          this.errorMessage.set(
+            error.status === 429
+              ? 'Too many attempts. Wait a minute and try again.'
+              : 'Invalid authenticator or recovery code.'
+          );
         }
       });
   }

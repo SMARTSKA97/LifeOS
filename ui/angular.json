@@ -40,7 +40,8 @@
           "options": {
             "buildTarget": "lifeos:build:development",
             "host": "localhost",
-            "port": 4300
+            "port": 4300,
+            "proxyConfig": "proxy.conf.cjs"
           }
         }
       }

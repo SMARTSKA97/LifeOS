@@ -1,12 +1,45 @@
 <lifeos-auth-shell>
-  <h1 id="sign-in-title">Sign in</h1>
-  <p class="auth-lead">Continue to your LifeOS account with your username or email.</p>
+  <h1 id="sign-in-title">{{ needsTwoFactor() ? 'Two-factor check' : 'Sign in' }}</h1>
+  <p class="auth-lead">
+    {{
+      needsTwoFactor()
+        ? (useRecoveryCode() ? 'Enter one of your one-time recovery codes.' : 'Enter the 6-digit code from your authenticator app.')
+        : 'Continue to your LifeOS account with your username or email.'
+    }}
+  </p>
 
   @if (errorMessage(); as message) {
     <p class="form-error" role="alert">{{ message }}</p>
   }
 
-  @if (formReady()) {
+  @if (needsTwoFactor()) {
+    <form [formGroup]="twoFactorForm" (ngSubmit)="submitTwoFactor()">
+      <label>
+        {{ useRecoveryCode() ? 'Recovery code' : '6-digit authenticator code' }}
+        <input
+          formControlName="code"
+          autocomplete="one-time-code"
+          [attr.inputmode]="useRecoveryCode() ? 'text' : 'numeric'"
+          class="otp-input"
+          required>
+      </label>
+
+      <div class="auth-meta-row">
+        <button class="text-link-button" type="button" (click)="useRecoveryCode.set(!useRecoveryCode())">
+          {{ useRecoveryCode() ? 'Use authenticator code' : 'Use a recovery code' }}
+        </button>
+      </div>
+
+      <button
+        class="button button-primary sign-in-submit"
+        type="submit"
+        [disabled]="submitting()"
+        [attr.aria-busy]="submitting()">
+        {{ submitting() ? 'Verifying…' : 'Verify & continue' }}
+        <i class="pi pi-shield" aria-hidden="true"></i>
+      </button>
+    </form>
+  } @else if (formReady()) {
     <form [formGroup]="form" (ngSubmit)="submit()">
       <label>
         Username or email

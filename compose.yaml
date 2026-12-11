@@ -25,6 +25,15 @@ services:
       interval: 2s
       timeout: 4s
       retries: 20
+  redisinsight:
+    image: redis/redisinsight:latest
+    ports:
+      - "127.0.0.1:5540:5540"
+    volumes:
+      - redisinsight:/data
+    depends_on:
+      redis:
+        condition: service_healthy
   migrate:
     image: flyway/flyway:11
     profiles: ["tools"]
@@ -57,3 +66,4 @@ services:
     command: migrate
 volumes:
   database:
+  redisinsight:

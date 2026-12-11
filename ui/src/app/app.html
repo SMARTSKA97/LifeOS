@@ -1,4 +1,6 @@
-@if (isAuthRoute()) {
+@if (isLocked()) {
+  <lifeos-lock-screen (unlocked)="onUnlocked()" />
+} @else if (isAuthRoute()) {
   <router-outlet />
 } @else {
   <a class="skip-link" href="#main">Skip to content</a>

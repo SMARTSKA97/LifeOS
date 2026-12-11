@@ -7,53 +7,40 @@
     </p>
   </div>
 
-  <div class="pub-bento apps-bento">
-    <article class="pub-tile w3" appSpotlight appReveal="0" style="--tile:#10b981">
-      <div class="card-top">
-        <span class="feature-icon mint"><i class="pi pi-wallet" aria-hidden="true"></i></span>
-        <span class="status is-available">Live</span>
-      </div>
-      <h2>Finplanner</h2>
-      <p>Manage accounts, credit cards, EMIs, budgets, and shared splits with real-available-cash clarity.</p>
-      <div class="tile-footer">
-        <a class="button button-primary" href="/finance">Open Finplanner <i class="pi pi-arrow-up-right" aria-hidden="true"></i></a>
-      </div>
-    </article>
-
-    <article class="pub-tile w3" appSpotlight appReveal="80" style="--tile:#38bdf8">
-      <div class="card-top">
-        <span class="feature-icon sky"><i class="pi pi-heart" aria-hidden="true"></i></span>
-        <span class="status is-soon">Coming Soon</span>
-      </div>
-      <h2>HealthOS</h2>
-      <p>Track training, recovery, sleep, and wellness in a dedicated app with Intervals.icu integration.</p>
-      <div class="tile-footer">
-        <a class="text-link" routerLink="/roadmap">Follow roadmap <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
-      </div>
-    </article>
-
-    <article class="pub-tile w3" appSpotlight appReveal="140" style="--tile:#818cf8">
-      <div class="card-top">
-        <span class="feature-icon violet"><i class="pi pi-compass" aria-hidden="true"></i></span>
-        <span class="status">Exploring</span>
-      </div>
-      <h2>Focus &amp; Habits</h2>
-      <p>Daily rituals, deep-work blocks, and reflection modules designed to turn goals into consistent action.</p>
-      <div class="tile-footer">
-        <a class="text-link" routerLink="/insights">Read the vision <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
-      </div>
-    </article>
-
-    <article class="pub-tile w3" appSpotlight appReveal="200" style="--tile:#f59e0b">
-      <div class="card-top">
-        <span class="feature-icon amber"><i class="pi pi-comments" aria-hidden="true"></i></span>
-        <span class="status is-soon">Coming Soon</span>
-      </div>
-      <h2>Shared Feedback Hub</h2>
-      <p>Submit ideas, report issues, and follow progress across every connected LifeOS app.</p>
-      <div class="tile-footer">
-        <a class="text-link" href="/finance/feedback">Finplanner feedback <i class="pi pi-arrow-up-right" aria-hidden="true"></i></a>
-      </div>
-    </article>
-  </div>
+  @if (loading()) {
+    <p role="status">Loading connected applications…</p>
+  } @else {
+    <div class="pub-bento apps-bento">
+      @for (app of apps(); track app.id; let i = $index) {
+        <article class="pub-tile w3" appSpotlight [appReveal]="i * 70" [style.--tile]="toneColor(app.tone)">
+          <div class="card-top">
+            <span class="feature-icon" [class]="app.tone"><i class="pi" [class]="app.icon" aria-hidden="true"></i></span>
+            <span
+              class="status"
+              [class.is-available]="app.status === 'Available' || app.status === 'Live'"
+              [class.is-soon]="app.status === 'Coming Soon'">
+              {{ app.status }}
+            </span>
+          </div>
+          <h2>{{ app.displayName }}</h2>
+          <p>{{ app.description }}</p>
+          <div class="tile-footer">
+            @if (app.settingsRoute) {
+              <a class="text-link" [routerLink]="app.settingsRoute">
+                Configure {{ app.displayName }} <i class="pi pi-cog" aria-hidden="true"></i>
+              </a>
+            } @else if (isInternalRoute(app.launchUrl)) {
+              <a class="text-link" [routerLink]="app.launchUrl">
+                Learn more <i class="pi pi-arrow-right" aria-hidden="true"></i>
+              </a>
+            } @else {
+              <a class="button button-primary" [href]="app.launchUrl">
+                Open {{ app.displayName }} <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
+              </a>
+            }
+          </div>
+        </article>
+      }
+    </div>
+  }
 </section>

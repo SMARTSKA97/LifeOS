@@ -12,6 +12,7 @@ import {
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { catchError, map, of, switchMap, timer } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
+import { DatePickerComponent } from '../../shared/date-picker/date-picker.component';
 import { AuthShellComponent } from './auth-shell/auth-shell.component';
 
 const DRAFT_KEY = 'lifeos_register_draft';
@@ -19,7 +20,7 @@ const DRAFT_KEY = 'lifeos_register_draft';
 @Component({
   selector: 'lifeos-register',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, RouterLink, AuthShellComponent],
+  imports: [ReactiveFormsModule, RouterLink, AuthShellComponent, DatePickerComponent],
   templateUrl: './register.component.html'
 })
 export class RegisterComponent implements OnInit {
@@ -124,17 +125,26 @@ export class RegisterComponent implements OnInit {
     }
   }
 
+  passwordLength(): number {
+    return this.form.controls.password.value.length;
+  }
+
   initiate(): void {
     if (this.submitting()) return;
     this.errorMessage.set('');
     this.form.controls.password.markAsTouched();
     this.form.controls.confirmation.markAsTouched();
 
+    if (this.form.controls.password.hasError('minlength')) {
+      this.errorMessage.set('Use a password of at least 15 characters.');
+      return;
+    }
     if (this.form.hasError('mismatch')) {
       this.errorMessage.set('The passwords do not match.');
       return;
     }
     if (this.form.controls.password.invalid || this.form.controls.confirmation.invalid) {
+      this.errorMessage.set('Enter and confirm your password.');
       return;
     }
 
@@ -161,7 +171,21 @@ export class RegisterComponent implements OnInit {
         },
         error: (error: HttpErrorResponse) => {
           this.submitting.set(false);
-          this.errorMessage.set(error.error?.error || 'Could not start registration. Check your details and try again.');
+          if (error.status === 0 || error.status === 502 || error.status === 504) {
+            this.errorMessage.set('Cannot reach LifeOS Identity API (port 5151). Make sure the backend is running.');
+            return;
+          }
+          const bodyError =
+            error.error?.error ||
+            error.error?.detail ||
+            error.error?.title ||
+            (typeof error.error === 'string' && error.error.trim().length > 0 && error.error.trim().length < 240
+              ? error.error.trim()
+              : '');
+          const urlPath = error.url ? ` (${error.url.replace(/^https?:\/\/[^/]+/, '')})` : '';
+          this.errorMessage.set(
+            bodyError || `Could not start registration (HTTP ${error.status}${urlPath}). Check your details and try again.`
+          );
         }
       });
   }

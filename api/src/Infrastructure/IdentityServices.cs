@@ -1,10 +1,12 @@
-using System.Net;
 using LifeOS.Identity.Application;
 using LifeOS.Identity.Domain;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using StackExchange.Redis;
 
@@ -12,19 +14,21 @@ namespace LifeOS.Identity.Infrastructure;
 
 public static class IdentityServices
 {
-    public static void AddLocalIdentityStore(this IServiceCollection services, IConfiguration configuration)
+    public static void AddLifeOsIdentityStore(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("Identity");
-        var database = new NpgsqlConnectionStringBuilder(connectionString);
-        if (!IPAddress.TryParse(database.Host, out var address) || !IPAddress.IsLoopback(address) ||
-            database.Database != "lifeos_identity")
-            throw new InvalidOperationException("ConnectionStrings__Identity must reference the local lifeos_identity database.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new InvalidOperationException("ConnectionStrings:Identity must be configured.");
+
+        services.Configure<LifeOsOptions>(configuration.GetSection(LifeOsOptions.SectionName));
+        services.AddSingleton<IAppCatalog, ConfiguredAppCatalog>();
 
         services.AddDbContext<IdentityDatabase>(options =>
         {
-            options.UseNpgsql(database.ConnectionString);
+            options.UseNpgsql(connectionString);
             options.UseOpenIddict();
         });
+
         services.AddIdentity<ApplicationUser, IdentityRole>(options =>
         {
             options.User.AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
@@ -42,22 +46,45 @@ public static class IdentityServices
 
         services.AddOpenIddict().AddCore(options => options.UseEntityFrameworkCore().UseDbContext<IdentityDatabase>());
 
+        services.AddMemoryCache();
+        services.AddSingleton<MemoryOtpStore>();
         var redisConnection = configuration.GetConnectionString("Redis");
         if (!string.IsNullOrWhiteSpace(redisConnection))
         {
-            services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisConnection));
+            var redisOptions = ConfigurationOptions.Parse(redisConnection);
+            redisOptions.AbortOnConnectFail = false;
+            services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions));
             services.AddSingleton<IOtpStore, RedisOtpStore>();
         }
         else
         {
-            services.AddMemoryCache();
-            services.AddSingleton<IOtpStore, MemoryOtpStore>();
+            services.AddSingleton<IOtpStore>(sp => sp.GetRequiredService<MemoryOtpStore>());
         }
 
+        services.AddDataProtection().SetApplicationName("LifeOS.Identity");
+        services.AddOptions<KeyManagementOptions>()
+            .Configure<IServiceScopeFactory, ILogger<PostgresDataProtectionKeyRepository>>((options, scopeFactory, logger) =>
+            {
+                options.XmlRepository = new PostgresDataProtectionKeyRepository(scopeFactory, logger);
+            });
+
         services.AddHttpClient("Brevo", client => client.Timeout = TimeSpan.FromSeconds(15));
+        services.AddHttpClient("BackChannel", client => client.Timeout = TimeSpan.FromSeconds(5));
         services.AddSingleton<IOtpHasher>(_ => new HmacOtpHasher(configuration["LifeOS:OtpSecret"]));
-        services.AddScoped<IEmailSender, BrevoEmailSender>();
+        services.AddSingleton<InMemoryEmailQueue>();
+        services.AddScoped<IDirectEmailSender, BrevoEmailSender>();
+        services.AddScoped<IEmailSender, QueuedEmailSender>();
+        services.AddHostedService<EmailQueueWorker>();
         services.AddScoped<IUserAccountStore, AspNetUserAccountStore>();
+        services.AddScoped<IAppConfigStore, DataProtectedAppConfigStore>();
+        services.AddScoped<ISessionStore, EfSessionStore>();
+        services.AddScoped<IPasscodeStore, EfPasscodeStore>();
+        services.AddScoped<ITwoFactorStore, AspNetTwoFactorStore>();
+        services.AddScoped<IUserPreferencesStore, EfUserPreferencesStore>();
+        services.AddScoped<IFeedbackStore, EfFeedbackStore>();
+        services.AddScoped<IBlogStore, EfBlogStore>();
+        services.AddScoped<IRoadmapStore, EfRoadmapStore>();
+        services.AddScoped<IBackChannelNotifier, BackChannelNotifier>();
         services.AddScoped<PasswordSignIn>();
         services.AddScoped<InitiateRegistration>();
         services.AddScoped<CompleteRegistration>();
@@ -65,6 +92,12 @@ public static class IdentityServices
         services.AddScoped<VerifyResetOtp>();
         services.AddScoped<ResetPassword>();
         services.AddScoped<AccountAvailability>();
+        services.AddScoped<ManageAppConfig>();
+        services.AddScoped<ManageSessions>();
+        services.AddScoped<ManageSecurity>();
+        services.AddScoped<ManageFeedback>();
+        services.AddScoped<ManageBlog>();
+        services.AddScoped<ManageRoadmap>();
         services.AddScoped<LocalIdentitySetup>();
     }
 }
@@ -73,15 +106,22 @@ internal sealed class AspNetUserAccountStore(
     UserManager<ApplicationUser> users,
     SignInManager<ApplicationUser> signIn) : IUserAccountStore
 {
-    public async Task<bool> TrySignInAsync(string identifier, string password, CancellationToken cancellationToken = default)
+    public async Task<bool> TrySignInAsync(string identifier, string password, CancellationToken cancellationToken = default) =>
+        await SignInWithTwoFactorCheckAsync(identifier, password, cancellationToken) == SignInStatus.Succeeded;
+
+    public async Task<SignInStatus> SignInWithTwoFactorCheckAsync(
+        string identifier, string password, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var user = await users.FindByNameAsync(identifier)
             ?? (identifier.Contains('@', StringComparison.Ordinal) ? await users.FindByEmailAsync(identifier) : null);
         if (user is null || string.IsNullOrEmpty(user.UserName))
-            return false;
+            return SignInStatus.InvalidCredentials;
 
-        return (await signIn.PasswordSignInAsync(user.UserName, password, isPersistent: false, lockoutOnFailure: true)).Succeeded;
+        var result = await signIn.PasswordSignInAsync(user.UserName, password, isPersistent: false, lockoutOnFailure: true);
+        if (result.RequiresTwoFactor)
+            return SignInStatus.RequiresTwoFactor;
+        return result.Succeeded ? SignInStatus.Succeeded : SignInStatus.InvalidCredentials;
     }
 
     public async Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken = default)

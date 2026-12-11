@@ -22,7 +22,7 @@ public sealed record PendingRegistration(
 /// <summary>
 /// Outbound transactional email message.
 /// </summary>
-public sealed record MailMessage(string To, string Subject, string HtmlBody);
+public sealed record MailMessage(string To, string Subject, string HtmlBody, string? DebugCode = null);
 
 /// <summary>
 /// Domain validation rules for LifeOS identity accounts.

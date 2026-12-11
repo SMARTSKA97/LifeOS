@@ -9,7 +9,7 @@ import { ThemeService } from '../../../core/services/theme.service';
 })
 export class AuthShellComponent {
   readonly theme = inject(ThemeService);
-  readonly headline = input('One account.\nEvery connected app.');
+  readonly headline = input('One account. Every connected app.');
   readonly subtitle = input('Sign in once and open Finplanner from your LifeOS workspace.');
-  readonly portalUrl = portalOrigin ? `${portalOrigin}/` : 'http://localhost:5150/';
+  readonly portalUrl = portalOrigin ? `${portalOrigin}/` : '/';
 }

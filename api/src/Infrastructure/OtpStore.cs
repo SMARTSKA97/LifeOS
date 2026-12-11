@@ -4,26 +4,53 @@ using System.Text.Json;
 using LifeOS.Identity.Application;
 using LifeOS.Identity.Domain;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace LifeOS.Identity.Infrastructure;
 
-internal sealed class RedisOtpStore(IConnectionMultiplexer redis) : IOtpStore
+internal sealed class RedisOtpStore(
+    IConnectionMultiplexer redis,
+    MemoryOtpStore fallback,
+    ILogger<RedisOtpStore> logger) : IOtpStore
 {
+    private bool UseFallback => !redis.IsConnected;
     private IDatabase Db => redis.GetDatabase();
 
-    public Task<bool> TryAcquireCooldownAsync(string key, TimeSpan ttl, CancellationToken cancellationToken = default)
+    public async Task<bool> TryAcquireCooldownAsync(string key, TimeSpan ttl, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Db.StringSetAsync(key, "1", ttl, When.NotExists);
+        if (UseFallback) return await fallback.TryAcquireCooldownAsync(key, ttl, cancellationToken);
+        try
+        {
+            return await Db.StringSetAsync(key, "1", ttl, When.NotExists);
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis unavailable for cooldown check; using in-memory fallback.");
+            return await fallback.TryAcquireCooldownAsync(key, ttl, cancellationToken);
+        }
     }
 
     public async Task StoreOtpAsync(string otpKey, string attemptsKey, string otpHash, TimeSpan ttl,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await Db.StringSetAsync(otpKey, otpHash, ttl);
-        await Db.KeyDeleteAsync(attemptsKey);
+        if (UseFallback)
+        {
+            await fallback.StoreOtpAsync(otpKey, attemptsKey, otpHash, ttl, cancellationToken);
+            return;
+        }
+        try
+        {
+            await Db.StringSetAsync(otpKey, otpHash, ttl);
+            await Db.KeyDeleteAsync(attemptsKey);
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis unavailable for StoreOtpAsync; using in-memory fallback.");
+            await fallback.StoreOtpAsync(otpKey, attemptsKey, otpHash, ttl, cancellationToken);
+        }
     }
 
     public async Task<OtpVerificationStatus> VerifyOtpAsync(
@@ -35,45 +62,93 @@ internal sealed class RedisOtpStore(IConnectionMultiplexer redis) : IOtpStore
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var attempts = (int)await Db.StringIncrementAsync(attemptsKey);
-        if (attempts == 1)
-            await Db.KeyExpireAsync(attemptsKey, TimeSpan.FromMinutes(10));
+        if (UseFallback)
+            return await fallback.VerifyOtpAsync(otpKey, attemptsKey, expectedHash, maxAttempts, consumeOnSuccess, cancellationToken);
 
-        if (attempts > maxAttempts)
+        try
         {
-            await Db.KeyDeleteAsync(otpKey);
-            return OtpVerificationStatus.TooManyAttempts;
+            var attempts = (int)await Db.StringIncrementAsync(attemptsKey);
+            if (attempts == 1)
+                await Db.KeyExpireAsync(attemptsKey, TimeSpan.FromMinutes(10));
+
+            if (attempts > maxAttempts)
+            {
+                await Db.KeyDeleteAsync(otpKey);
+                return OtpVerificationStatus.TooManyAttempts;
+            }
+
+            var stored = await Db.StringGetAsync(otpKey);
+            if (stored.IsNullOrEmpty || !FixedTimeEquals(stored.ToString(), expectedHash))
+                return OtpVerificationStatus.InvalidOrExpired;
+
+            await Db.KeyDeleteAsync(attemptsKey);
+            if (consumeOnSuccess)
+                await Db.KeyDeleteAsync(otpKey);
+
+            return OtpVerificationStatus.Valid;
         }
-
-        var stored = await Db.StringGetAsync(otpKey);
-        if (stored.IsNullOrEmpty || !FixedTimeEquals(stored.ToString(), expectedHash))
-            return OtpVerificationStatus.InvalidOrExpired;
-
-        await Db.KeyDeleteAsync(attemptsKey);
-        if (consumeOnSuccess)
-            await Db.KeyDeleteAsync(otpKey);
-
-        return OtpVerificationStatus.Valid;
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis unavailable for VerifyOtpAsync; using in-memory fallback.");
+            return await fallback.VerifyOtpAsync(otpKey, attemptsKey, expectedHash, maxAttempts, consumeOnSuccess, cancellationToken);
+        }
     }
 
-    public Task StorePendingRegistrationAsync(string email, PendingRegistration pending, TimeSpan ttl,
+    public async Task StorePendingRegistrationAsync(string email, PendingRegistration pending, TimeSpan ttl,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Db.StringSetAsync($"reg-data:{email}", JsonSerializer.Serialize(pending), ttl);
+        if (UseFallback)
+        {
+            await fallback.StorePendingRegistrationAsync(email, pending, ttl, cancellationToken);
+            return;
+        }
+        try
+        {
+            await Db.StringSetAsync($"reg-data:{email}", JsonSerializer.Serialize(pending), ttl);
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis unavailable for StorePendingRegistrationAsync; using in-memory fallback.");
+            await fallback.StorePendingRegistrationAsync(email, pending, ttl, cancellationToken);
+        }
     }
 
     public async Task<PendingRegistration?> GetPendingRegistrationAsync(string email, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var raw = await Db.StringGetAsync($"reg-data:{email}");
-        return raw.IsNullOrEmpty ? null : JsonSerializer.Deserialize<PendingRegistration>(raw.ToString());
+        if (UseFallback)
+            return await fallback.GetPendingRegistrationAsync(email, cancellationToken);
+
+        try
+        {
+            var raw = await Db.StringGetAsync($"reg-data:{email}");
+            return raw.IsNullOrEmpty ? null : JsonSerializer.Deserialize<PendingRegistration>(raw.ToString());
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis unavailable for GetPendingRegistrationAsync; using in-memory fallback.");
+            return await fallback.GetPendingRegistrationAsync(email, cancellationToken);
+        }
     }
 
-    public Task RemovePendingRegistrationAsync(string email, CancellationToken cancellationToken = default)
+    public async Task RemovePendingRegistrationAsync(string email, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Db.KeyDeleteAsync($"reg-data:{email}");
+        if (UseFallback)
+        {
+            await fallback.RemovePendingRegistrationAsync(email, cancellationToken);
+            return;
+        }
+        try
+        {
+            await Db.KeyDeleteAsync($"reg-data:{email}");
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis unavailable for RemovePendingRegistrationAsync; using in-memory fallback.");
+            await fallback.RemovePendingRegistrationAsync(email, cancellationToken);
+        }
     }
 
     private static bool FixedTimeEquals(string a, string b) =>

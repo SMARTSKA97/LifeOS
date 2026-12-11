@@ -21,6 +21,9 @@
     "@angular/cli": "20.3.43",
     "@angular/compiler": "20.3.35",
     "@angular/compiler-cli": "20.3.35",
+    "@tailwindcss/postcss": "^4.3.3",
+    "postcss": "^8.5.26",
+    "tailwindcss": "^4.3.3",
     "typescript": "5.9.3"
   }
 }

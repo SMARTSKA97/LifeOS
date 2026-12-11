@@ -8,6 +8,8 @@
       @for (link of navigation; track link.path) {
         <a [routerLink]="link.path" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">{{ link.label }}</a>
       }
+      <a routerLink="/blog" routerLinkActive="is-active">Blog</a>
+      <a routerLink="/feedback" routerLinkActive="is-active">Feedback</a>
     </nav>
     <div class="header-actions">
       <button

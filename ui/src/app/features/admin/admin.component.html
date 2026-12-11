@@ -1,0 +1,170 @@
+<div class="pub">
+  <section class="wrap inner-page">
+    <div class="page-head" appReveal>
+      <span class="eyebrow"><span class="dot"></span>Administration</span>
+      <h1>LifeOS Admin Console</h1>
+      <p class="intro">Manage DB-stored blog posts, triage multi-app feedback, and manage Admin roles.</p>
+    </div>
+
+    @if (message(); as ok) {
+      <p class="form-info" role="status" style="margin-top:20px">{{ ok }}</p>
+    }
+    @if (errorMessage(); as err) {
+      <p class="form-error" role="alert" style="margin-top:20px">{{ err }}</p>
+    }
+
+    @if (loading()) {
+      <p role="status">Checking session…</p>
+    } @else if (!user()) {
+      <div class="pub-cta inner-cta">
+        <h2 class="pub-h2">Sign in required</h2>
+        <div class="actions pub-cta-actions">
+          <a class="button button-primary" routerLink="/login">Sign in</a>
+        </div>
+      </div>
+    } @else if (!isAdmin()) {
+      <article class="pub-tile w3" style="margin-top:28px;max-width:480px">
+        <h2 class="pub-h3">Bootstrap First Admin</h2>
+        <p>Enter <code>LifeOS:AdminBootstrapKey</code> from server configuration to claim the first Admin role.</p>
+        <form [formGroup]="bootstrapForm" (ngSubmit)="bootstrap()" class="settings-form">
+          <label>
+            Bootstrap Secret Key
+            <input formControlName="secretKey" type="password" autocomplete="off">
+          </label>
+          <button class="button button-primary" type="submit">Claim Admin Role</button>
+        </form>
+      </article>
+    } @else {
+      <div class="pub-bento topics-bento">
+        <!-- Blog Editor -->
+        <article class="pub-tile w3" appSpotlight style="--tile:#38bdf8">
+          <h2 class="pub-h3">Blog Editor</h2>
+          <form [formGroup]="blogForm" (ngSubmit)="savePost()" class="settings-form">
+            <label>Title <input formControlName="title"></label>
+            <label>Slug (optional) <input formControlName="slug" placeholder="auto-generated-from-title"></label>
+            <label>
+              Tag
+              <select formControlName="tag">
+                <option value="Platform">Platform</option>
+                <option value="Trust & SSO">Trust &amp; SSO</option>
+                <option value="Finplanner">Finplanner</option>
+                <option value="HealthOS">HealthOS</option>
+              </select>
+            </label>
+            <label>Excerpt <input formControlName="excerpt"></label>
+            <label>Markdown Content <textarea formControlName="contentMarkdown" rows="5"></textarea></label>
+            <label style="display:flex;align-items:center;gap:8px">
+              <input formControlName="isPublished" type="checkbox" style="width:auto;margin:0"> Published
+            </label>
+            <button class="button button-primary" type="submit">Save post</button>
+          </form>
+
+          <div class="sessions-list">
+            @for (p of posts(); track p.id) {
+              <div class="pub-row">
+                <span class="grow">
+                  <b>{{ p.title }}</b>
+                  <small>/blog/{{ p.slug }} · {{ p.isPublished ? 'Published' : 'Draft' }}</small>
+                </span>
+                <button class="button button-secondary" type="button" (click)="editPost(p)">Edit</button>
+                <button class="button button-secondary" type="button" (click)="deletePost(p.id)">Delete</button>
+              </div>
+            }
+          </div>
+        </article>
+
+        <!-- Feedback Triage & Users -->
+        <article class="pub-tile w3" appSpotlight style="--tile:#10b981">
+          <h2 class="pub-h3">Feedback Triage (Auto-Syncs to Roadmap)</h2>
+          <div class="sessions-list">
+            @for (item of feedbackItems(); track item.id) {
+              <div class="pub-row" style="flex-wrap:wrap;gap:8px">
+                <span class="grow">
+                  <b>[{{ item.appId }}] {{ item.title }}</b>
+                  <small>Status: {{ item.status }} · {{ item.voteCount }} votes</small>
+                </span>
+                <select
+                  #statusSel
+                  [value]="item.status"
+                  (change)="setFeedbackStatus(item.id, statusSel.value, releaseSel.value)">
+                  <option value="Open">Open</option>
+                  <option value="Under Process">Under Process</option>
+                  <option value="Planned">Planned</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Shipped">Shipped</option>
+                </select>
+                <select
+                  #releaseSel
+                  [value]="item.targetRelease || ''"
+                  (change)="setFeedbackStatus(item.id, statusSel.value, releaseSel.value)">
+                  <option value="">Auto-assign milestone</option>
+                  @for (m of milestones(); track m.id) {
+                    <option [value]="m.releaseKey">{{ m.title }}</option>
+                  }
+                </select>
+              </div>
+            }
+          </div>
+
+          <h2 class="pub-h3" style="margin-top:28px">Users &amp; Roles</h2>
+          <form [formGroup]="promoteForm" (ngSubmit)="promote()" class="comment-form" style="margin-bottom:12px">
+            <input formControlName="identifier" placeholder="Username or email to promote">
+            <button class="button button-primary" type="submit">Promote</button>
+          </form>
+          @for (u of users(); track u.id) {
+            <div class="pub-row">
+              <span class="grow">
+                <b>{{ u.userName }}</b>
+                <small>{{ u.email || 'no email' }} · Roles: {{ u.roles.join(', ') || 'User' }}</small>
+              </span>
+            </div>
+          }
+        </article>
+
+        <!-- Roadmap Milestones Editor -->
+        <article class="pub-tile w6" appSpotlight style="--tile:#818cf8">
+          <h2 class="pub-h3">Roadmap Timeline Milestones</h2>
+          <form [formGroup]="milestoneForm" (ngSubmit)="saveMilestone()" class="settings-form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+            <label>Title <input formControlName="title" placeholder="e.g. HealthOS Launch"></label>
+            <label>Timeframe <input formControlName="timeframe" placeholder="e.g. Q1 2027"></label>
+            <label>
+              App
+              <select formControlName="appId">
+                <option value="lifeos">lifeos</option>
+                <option value="finplanner">finplanner</option>
+                <option value="healthos">healthos</option>
+              </select>
+            </label>
+            <label>
+              Status
+              <select formControlName="status">
+                <option value="Shipped">Shipped</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Planned">Planned</option>
+                <option value="Under Process">Under Process</option>
+              </select>
+            </label>
+            <label>Sort Order <input formControlName="sortOrder" type="number"></label>
+            <label style="grid-column:1 / -1">Summary <input formControlName="summary"></label>
+            <div style="grid-column:1 / -1">
+              <button class="button button-primary" type="submit">Save milestone</button>
+            </div>
+          </form>
+
+          <div class="sessions-list">
+            @for (m of milestones(); track m.id) {
+              <div class="pub-row">
+                <span class="grow">
+                  <b>{{ m.sortOrder }}. {{ m.title }} ({{ m.timeframe }})</b>
+                  <small>{{ m.appId }} · {{ m.status }} · key: {{ m.releaseKey }}</small>
+                </span>
+                <button class="button button-secondary" type="button" (click)="editMilestone(m)">Edit</button>
+                <button class="button button-secondary" type="button" (click)="deleteMilestone(m.id)">Delete</button>
+              </div>
+            }
+          </div>
+        </article>
+      </div>
+    }
+  </section>
+</div>

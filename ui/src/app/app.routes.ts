@@ -23,9 +23,7 @@ export const routes: Routes = [
   {
     path: 'roadmap',
     title: 'Roadmap · LifeOS',
-    data: { path: '/roadmap' },
-    loadComponent: () =>
-      import('./features/public/public-topic-page/public-topic-page.component').then(m => m.PublicTopicPageComponent)
+    loadComponent: () => import('./features/public/roadmap/roadmap.component').then(m => m.RoadmapComponent)
   },
   {
     path: 'insights',
@@ -45,6 +43,31 @@ export const routes: Routes = [
     path: 'apps',
     title: 'My apps · LifeOS',
     loadComponent: () => import('./features/apps/apps.component').then(m => m.AppsComponent)
+  },
+  {
+    path: 'settings',
+    title: 'Settings · LifeOS',
+    loadComponent: () => import('./features/settings/settings.component').then(m => m.SettingsComponent)
+  },
+  {
+    path: 'feedback',
+    title: 'Feedback Hub · LifeOS',
+    loadComponent: () => import('./features/feedback/feedback.component').then(m => m.FeedbackComponent)
+  },
+  {
+    path: 'blog',
+    title: 'Blog & Changelog · LifeOS',
+    loadComponent: () => import('./features/public/blog/blog.component').then(m => m.BlogComponent)
+  },
+  {
+    path: 'blog/:slug',
+    title: 'Blog · LifeOS',
+    loadComponent: () => import('./features/public/blog/blog.component').then(m => m.BlogComponent)
+  },
+  {
+    path: 'admin',
+    title: 'Admin · LifeOS',
+    loadComponent: () => import('./features/admin/admin.component').then(m => m.AdminComponent)
   },
   {
     path: 'login',

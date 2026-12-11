@@ -41,7 +41,7 @@ public sealed class ForgotPassword(
             cancellationToken);
 
         await emailSender.SendAsync(
-            new MailMessage(email, "Your password reset code — LifeOS", EmailTemplates.PasswordResetOtp(otp)),
+            new MailMessage(email, "Your password reset code — LifeOS", EmailTemplates.PasswordResetOtp(otp), otp),
             cancellationToken);
 
         return Result<string>.Success(GenericMessage);

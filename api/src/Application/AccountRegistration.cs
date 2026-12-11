@@ -80,7 +80,7 @@ public sealed class InitiateRegistration(
             cancellationToken);
 
         await emailSender.SendAsync(
-            new MailMessage(email, "Verify your email — LifeOS", EmailTemplates.RegistrationOtp(name, otp)),
+            new MailMessage(email, "Verify your email — LifeOS", EmailTemplates.RegistrationOtp(name, otp), otp),
             cancellationToken);
 
         return Result<string>.Success("Verification code sent to your email.");

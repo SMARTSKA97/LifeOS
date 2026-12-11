@@ -1,5 +1,5 @@
 <lifeos-auth-shell
-  headline="Create your\nLifeOS account."
+  headline="Create your LifeOS account."
   subtitle="Verify your email once and access Finplanner and future LifeOS apps.">
   <h1 id="sign-in-title">Create account</h1>
   <p class="auth-lead">Step {{ step() }} of 4 · {{ steps[step() - 1].label }}</p>
@@ -39,12 +39,16 @@
         <small class="field-error">Enter your full name (max 100 characters).</small>
       }
 
-      <label>
-        Date of birth
-        <input formControlName="dateOfBirth" type="date" autocomplete="bday">
-      </label>
+      <div class="mt-4">
+        <label for="register-dob" class="block text-sm font-semibold mb-2">Date of birth</label>
+        <lifeos-date-picker
+          inputId="register-dob"
+          formControlName="dateOfBirth"
+          ariaLabel="Date of birth"
+          placeholder="DD / MM / YYYY" />
+      </div>
       @if (form.controls.dateOfBirth.invalid && form.controls.dateOfBirth.touched) {
-        <small class="field-error">Date of birth is required.</small>
+        <small class="field-error">Select a valid date of birth.</small>
       }
 
       <button class="button button-primary sign-in-submit" type="button" (click)="nextFromBasic()">
@@ -103,7 +107,12 @@
           </button>
         </div>
       </label>
-      <small class="field-hint">Use at least 15 characters (NIST SP 800-63B).</small>
+      <div class="flex items-center justify-between mt-1.5 text-xs">
+        <span class="text-[var(--muted)]">Use at least 15 characters (NIST SP 800-63B).</span>
+        <span [class]="passwordLength() >= 15 ? 'text-emerald-400 font-semibold' : 'text-[var(--muted)]'">
+          {{ passwordLength() }}/15
+        </span>
+      </div>
 
       <label>
         Confirm password

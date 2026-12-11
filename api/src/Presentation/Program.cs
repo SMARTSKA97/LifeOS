@@ -3,32 +3,40 @@ using LifeOS.Identity.Presentation;
 using Microsoft.Extensions.FileProviders;
 
 var builder = WebApplication.CreateBuilder(args);
-var settings = LocalIdentitySettings.Load(builder);
-builder.WebHost.ConfigureKestrel(options => options.Listen(LocalIdentitySettings.IssuerAddress, settings.IssuerPort));
-builder.Services.AddLocalIdentityStore(builder.Configuration);
-builder.Services.AddIdentityWeb(settings);
+var lifeOsSettings = builder.Configuration.GetSection(LifeOsOptions.SectionName).Get<LifeOsOptions>() ?? new LifeOsOptions();
+
+if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")) &&
+    Uri.TryCreate(lifeOsSettings.IssuerUri, UriKind.Absolute, out var issuerUri) &&
+    !issuerUri.IsDefaultPort)
+{
+    builder.WebHost.ConfigureKestrel(options => options.ListenAnyIP(issuerUri.Port));
+}
+
+builder.Services.AddLifeOsIdentityStore(builder.Configuration);
+builder.Services.AddIdentityWeb(lifeOsSettings, builder.Environment);
 
 var app = builder.Build();
 app.UseExceptionHandler();
-app.UseLocalIdentityHeaders(settings);
-if (Directory.Exists(settings.Assets))
+app.UseSecurityHeaders();
+
+var assetsPath = Path.GetFullPath(lifeOsSettings.PortalAssets, builder.Environment.ContentRootPath);
+if (Directory.Exists(assetsPath))
 {
     app.UseStaticFiles(new StaticFileOptions
     {
         RequestPath = "/portal-assets",
-        FileProvider = new PhysicalFileProvider(settings.Assets)
+        FileProvider = new PhysicalFileProvider(assetsPath)
     });
 }
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
-app.MapIdentityEndpoints(settings);
+app.MapIdentityEndpoints(assetsPath);
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
-    await scope.ServiceProvider.GetRequiredService<LocalIdentitySetup>()
-        .EnsureReadyAsync(settings.DemoPassword, settings.ClientId, settings.ClientSecret,
-            new Uri(LocalIdentitySettings.Portal + "/finance/signin-lifeos"));
+    await scope.ServiceProvider.GetRequiredService<LocalIdentitySetup>().EnsureReadyAsync();
 }
 
 await app.RunAsync();

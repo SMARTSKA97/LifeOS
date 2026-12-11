@@ -1,27 +1,42 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using LifeOS.Identity.Application;
 using LifeOS.Identity.Domain;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace LifeOS.Identity.Infrastructure;
 
+internal interface IDirectEmailSender
+{
+    Task SendDirectAsync(MailMessage message, CancellationToken cancellationToken = default);
+}
+
 internal sealed class BrevoEmailSender(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
-    ILogger<BrevoEmailSender> logger) : IEmailSender
+    IHostEnvironment environment,
+    ILogger<BrevoEmailSender> logger) : IDirectEmailSender
 {
-    public async Task SendAsync(MailMessage message, CancellationToken cancellationToken = default)
+    public async Task SendDirectAsync(MailMessage message, CancellationToken cancellationToken = default)
     {
-        logger.LogInformation("[LifeOS Email] Queued {Subject} for {RecipientDomain}",
+        logger.LogInformation("[LifeOS Email] Processing {Subject} for {RecipientDomain}",
             message.Subject, GetDomain(message.To));
 
         var apiKey = configuration["Brevo:ApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey) || apiKey == "YOUR_BREVO_API_KEY")
+        var hasBrevoKey = !string.IsNullOrWhiteSpace(apiKey) && apiKey != "YOUR_BREVO_API_KEY";
+
+        if (environment.IsDevelopment() &&
+            !string.IsNullOrWhiteSpace(message.DebugCode) &&
+            (!hasBrevoKey || configuration.GetValue<bool>("LifeOS:LogOtpInDevelopment")))
         {
-            logger.LogWarning("[LifeOS Email] Brevo:ApiKey is not configured; email delivery skipped in development.");
+            logger.LogWarning("[LifeOS Dev OTP] Code for {Recipient}: {Code}", message.To, message.DebugCode);
+        }
+
+        if (!hasBrevoKey)
+        {
+            logger.LogWarning("[LifeOS Email] Brevo:ApiKey is not configured; email delivery skipped.");
             return;
         }
 
@@ -50,6 +65,9 @@ internal sealed class BrevoEmailSender(
                 (int)response.StatusCode, body);
             throw new HttpRequestException($"Email provider rejected request with status {(int)response.StatusCode}.");
         }
+
+        logger.LogInformation("[LifeOS Email] Sent {Subject} to {RecipientDomain} via Brevo.",
+            message.Subject, GetDomain(message.To));
     }
 
     private static string GetDomain(string email)

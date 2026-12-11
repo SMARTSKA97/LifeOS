@@ -1,0 +1,108 @@
+<div class="pub">
+  <section class="wrap inner-page">
+    <div class="page-head" appReveal>
+      <span class="eyebrow"><span class="dot"></span>Live Release Timeline</span>
+      <h1>Building the complete personal OS</h1>
+      <p class="intro">
+        Follow shipped milestones, active releases, and community requests automatically synced from the Feedback Hub when marked <strong>Under Process</strong>, <strong>Planned</strong>, or <strong>In Progress</strong>.
+      </p>
+    </div>
+
+    <div class="roadmap-summary" appReveal="60">
+      <div class="roadmap-progress-head">
+        <span>Platform Milestone Progress</span>
+        <strong>{{ shippedPercent() }}% shipped</strong>
+      </div>
+      <div class="roadmap-progress-track">
+        <div class="roadmap-progress-fill" [style.width.%]="shippedPercent()"></div>
+      </div>
+    </div>
+
+    <div class="filters" role="group" aria-label="Filter by app">
+      @for (app of appFilters; track app) {
+        <button type="button" (click)="appFilter.set(app)" [attr.aria-pressed]="appFilter() === app">
+          {{ app === 'all' ? 'All apps' : app }}
+        </button>
+      }
+    </div>
+
+    <div class="filters" role="group" aria-label="Filter by status" style="margin-top:10px">
+      @for (st of statusFilters; track st) {
+        <button type="button" (click)="statusFilter.set(st)" [attr.aria-pressed]="statusFilter() === st">
+          {{ st }}
+        </button>
+      }
+    </div>
+
+    @if (loading()) {
+      <p role="status" style="margin-top:28px">Loading live roadmap…</p>
+    } @else {
+      <div class="timeline">
+        @for (phase of filteredPhases(); track phase.milestone.id; let i = $index) {
+          <article class="timeline-item" [appReveal]="i * 70">
+            <div
+              class="timeline-node"
+              [class.is-shipped]="phase.milestone.status === 'Shipped'"
+              [class.is-progress]="phase.milestone.status === 'In Progress'"
+              aria-hidden="true"></div>
+
+            <div class="pub-tile timeline-card" appSpotlight>
+              <div class="card-top">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span class="status">{{ phase.milestone.timeframe }}</span>
+                  <span class="status">{{ phase.milestone.appId }}</span>
+                </div>
+                <span
+                  class="status"
+                  [class.is-available]="phase.milestone.status === 'Shipped'"
+                  [class.is-soon]="phase.milestone.status === 'In Progress'">
+                  {{ phase.milestone.status }}
+                </span>
+              </div>
+
+              <h2 class="pub-h3">{{ phase.milestone.title }}</h2>
+              <p>{{ phase.milestone.summary }}</p>
+
+              @if (phase.linkedFeedback.length > 0) {
+                <div class="timeline-feedback">
+                  <small class="timeline-subhead">Acknowledged &amp; Under Process Features ({{ phase.linkedFeedback.length }})</small>
+                  @for (fb of phase.linkedFeedback; track fb.id) {
+                    <div class="timeline-fb-row">
+                      <button
+                        type="button"
+                        class="vote-pill"
+                        [class.is-voted]="fb.hasVoted"
+                        [disabled]="!signedIn()"
+                        (click)="upvote(fb)"
+                        [title]="signedIn() ? 'Upvote' : 'Sign in to upvote'">
+                        <i class="pi pi-chevron-up" aria-hidden="true"></i> {{ fb.voteCount }}
+                      </button>
+                      <div class="grow">
+                        <strong>{{ fb.title }}</strong>
+                        <small>{{ fb.appId }} · {{ fb.category }}</small>
+                      </div>
+                      <span
+                        class="status"
+                        [class.is-available]="fb.status === 'Shipped'"
+                        [class.is-soon]="fb.status === 'In Progress' || fb.status === 'Under Process'">
+                        {{ fb.status }}
+                      </span>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          </article>
+        }
+      </div>
+    }
+
+    <div class="pub-cta inner-cta" appReveal>
+      <h2 class="pub-h2">Have an idea for <span class="grad-text">Finplanner or HealthOS</span>?</h2>
+      <p class="intro pub-center-lead">Submit it in the Feedback Hub—acknowledged requests appear directly on this timeline.</p>
+      <div class="actions pub-cta-actions">
+        <a class="button button-primary" routerLink="/feedback">Open Feedback Hub <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+      </div>
+    </div>
+  </section>
+</div>

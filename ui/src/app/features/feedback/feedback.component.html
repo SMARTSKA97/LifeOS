@@ -1,0 +1,130 @@
+<div class="pub">
+  <section class="wrap inner-page">
+    <div class="page-head" appReveal>
+      <span class="eyebrow"><span class="dot"></span>Uniform Feedback Hub</span>
+      <h1>Feedback &amp; Requests</h1>
+      <p class="intro">
+        One shared place for ideas, bug reports, and integration requests across LifeOS, Finplanner, and HealthOS.
+      </p>
+    </div>
+
+    <div class="filters" role="group" aria-label="Filter by app">
+      @for (app of appFilters; track app) {
+        <button type="button" (click)="setAppFilter(app)" [attr.aria-pressed]="selectedApp() === app">
+          {{ app === 'all' ? 'All apps' : app }}
+        </button>
+      }
+    </div>
+
+    <div class="filters" role="group" aria-label="Filter by status" style="margin-top:12px">
+      @for (status of statusFilters; track status) {
+        <button type="button" (click)="setStatusFilter(status)" [attr.aria-pressed]="selectedStatus() === status">
+          {{ status }}
+        </button>
+      }
+    </div>
+
+    @if (errorMessage(); as err) {
+      <p class="form-error" role="alert" style="margin-top:16px">{{ err }}</p>
+    }
+
+    <div class="pub-bento topics-bento">
+      <article class="pub-tile w2" appSpotlight style="--tile:#10b981">
+        <h2 class="pub-h3">Submit feedback</h2>
+        @if (!signedIn()) {
+          <p>Sign in with your LifeOS account to post feedback and upvote requests.</p>
+          <div class="tile-footer">
+            <a class="button button-primary" routerLink="/login">Sign in <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          </div>
+        } @else {
+          <form [formGroup]="form" (ngSubmit)="submitFeedback()" class="settings-form">
+            <label>
+              Application
+              <select formControlName="appId">
+                <option value="lifeos">LifeOS Hub</option>
+                <option value="finplanner">Finplanner</option>
+                <option value="healthos">HealthOS</option>
+              </select>
+            </label>
+            <label>
+              Category
+              <select formControlName="category">
+                <option value="Feature">Feature</option>
+                <option value="Bug">Bug</option>
+                <option value="Improvement">Improvement</option>
+                <option value="Integration">Integration</option>
+              </select>
+            </label>
+            <label>
+              Title
+              <input formControlName="title" placeholder="Short summary" maxlength="160">
+            </label>
+            <label>
+              Details
+              <textarea formControlName="description" rows="4" placeholder="What would help?" maxlength="4000"></textarea>
+            </label>
+            <button class="button button-primary" type="submit" [disabled]="submitting()">
+              {{ submitting() ? 'Posting…' : 'Post feedback' }}
+            </button>
+          </form>
+        }
+      </article>
+
+      <div class="pub-tile w4">
+        <h2 class="pub-h3">Community &amp; Roadmap Queue</h2>
+        @if (loading()) {
+          <p role="status">Loading feedback…</p>
+        } @else if (items().length === 0) {
+          <p>No feedback items match this filter yet. Be the first to share an idea!</p>
+        } @else {
+          <div class="feedback-list">
+            @for (item of items(); track item.id) {
+              <article class="feedback-row">
+                <button
+                  type="button"
+                  class="vote-btn"
+                  [class.is-voted]="item.hasVoted"
+                  (click)="toggleVote(item)"
+                  [attr.aria-label]="'Upvote ' + item.title">
+                  <i class="pi pi-chevron-up" aria-hidden="true"></i>
+                  <span>{{ item.voteCount }}</span>
+                </button>
+                <div class="feedback-copy">
+                  <div class="feedback-meta">
+                    <span class="status">{{ item.appId }}</span>
+                    <span class="status">{{ item.category }}</span>
+                    <span class="status is-available">{{ item.status }}</span>
+                  </div>
+                  <h3>{{ item.title }}</h3>
+                  <p>{{ item.description }}</p>
+                  <div class="feedback-actions">
+                    <small>by {{ item.authorName }}</small>
+                    <button class="text-link-button" type="button" (click)="openComments(item.id)">
+                      {{ item.commentCount }} comments
+                    </button>
+                  </div>
+                  @if (activeItemId() === item.id) {
+                    <div class="comments-box">
+                      @for (c of comments(); track c.id) {
+                        <div class="comment-item">
+                          <strong>{{ c.authorName }}</strong>
+                          <p>{{ c.body }}</p>
+                        </div>
+                      }
+                      @if (signedIn()) {
+                        <form [formGroup]="commentForm" (ngSubmit)="addComment(item.id)" class="comment-form">
+                          <input formControlName="body" placeholder="Add a comment…">
+                          <button class="button button-secondary" type="submit">Reply</button>
+                        </form>
+                      }
+                    </div>
+                  }
+                </div>
+              </article>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  </section>
+</div>
