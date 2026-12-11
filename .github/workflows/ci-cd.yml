@@ -78,7 +78,7 @@ jobs:
         run: npm --prefix ui run build
 
       - name: Upload Frontend Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lifeos-ui-dist
           path: ui/dist/lifeos
