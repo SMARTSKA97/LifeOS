@@ -863,8 +863,17 @@ internal static class IdentityWeb
                 });
         });
 
-        app.MapMethods(LogoutPath, [HttpMethods.Get, HttpMethods.Post], async (HttpContext context) =>
+        app.MapMethods(LogoutPath, [HttpMethods.Get, HttpMethods.Post], async (
+            HttpContext context,
+            ManageSessions manageSessions,
+            CancellationToken ct) =>
         {
+            var userId = await GetAuthenticatedUserIdAsync(context);
+            var sid = context.Request.Cookies[SessionCookieName];
+            if (userId is not null && !string.IsNullOrEmpty(sid))
+                await manageSessions.RevokeAsync(userId, sid, ct);
+
+            context.Response.Cookies.Delete(SessionCookieName);
             await context.SignOutAsync(IdentityConstants.ApplicationScheme);
             return Results.SignOut(authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
         });

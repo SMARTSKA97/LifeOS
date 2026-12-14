@@ -28,6 +28,11 @@
           My apps <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
         </a>
       }
+      @if (signedIn()) {
+        <button class="button button-secondary" type="button" (click)="signOut()">
+          Sign out
+        </button>
+      }
     </div>
   </div>
 </header>
