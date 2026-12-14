@@ -11,7 +11,7 @@
     "@angular/common": "20.3.35",
     "@angular/core": "20.3.35",
     "@angular/forms": "^20.3.35",
-    "@angular/platform-browser": "20.3.35",
+    "@angular/platform-browser": "22.3.3",
     "@angular/router": "^20.3.35",
     "@types/dompurify": "^3.0.5",
     "dompurify": "^3.5.1",
