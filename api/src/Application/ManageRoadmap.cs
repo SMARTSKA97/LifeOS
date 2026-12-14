@@ -17,7 +17,9 @@ public sealed record UpsertMilestoneRequest(
     string? AppId,
     string? Summary,
     string? Status,
-    int SortOrder);
+    int SortOrder,
+    DateOnly? TargetDate = null,
+    DateOnly? ShippedDate = null);
 
 public sealed class ManageRoadmap(IRoadmapStore roadmapStore, IFeedbackStore feedbackStore)
 {

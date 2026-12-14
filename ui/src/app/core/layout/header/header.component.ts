@@ -20,14 +20,21 @@ export class HeaderComponent implements OnInit {
   readonly navigation = publicNavigation;
   readonly appsHref = portalOrigin ? `${portalOrigin}/apps` : null;
   readonly signedIn = signal(false);
+  readonly isAdmin = signal(false);
 
   ngOnInit(): void {
     this.auth
       .getSession()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: () => this.signedIn.set(true),
-        error: () => this.signedIn.set(false)
+        next: session => {
+          this.signedIn.set(true);
+          this.isAdmin.set(!!session.roles?.includes('Admin'));
+        },
+        error: () => {
+          this.signedIn.set(false);
+          this.isAdmin.set(false);
+        }
       });
   }
 

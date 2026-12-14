@@ -75,6 +75,31 @@ public sealed class RoadmapMilestoneEntity
     public required string Summary { get; set; }
     public string Status { get; set; } = "Planned";
     public int SortOrder { get; set; }
+    public DateOnly? TargetDate { get; set; }
+    public DateOnly? ShippedDate { get; set; }
+    public DateTime UpdatedUtc { get; set; }
+}
+
+public sealed class OnboardedAppEntity
+{
+    public required string Id { get; set; }
+    public required string ClientId { get; set; }
+    public required string DisplayName { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public string Category { get; set; } = "App";
+    public string Icon { get; set; } = "pi-box";
+    public string Tone { get; set; } = "mint";
+    public string Status { get; set; } = "Available";
+    public string LaunchUrl { get; set; } = "/";
+    public string? SettingsRoute { get; set; }
+    public string? BackChannelLogoutUri { get; set; }
+    public string? WebhookUrl { get; set; }
+    public string RedirectUrisJson { get; set; } = "[]";
+    public string PostLogoutRedirectUrisJson { get; set; } = "[]";
+    public string ConfigKeysJson { get; set; } = "{}";
+    public bool IsEnabled { get; set; } = true;
+    public int SortOrder { get; set; }
+    public DateTime CreatedUtc { get; set; }
     public DateTime UpdatedUtc { get; set; }
 }
 
@@ -143,6 +168,7 @@ public sealed class IdentityDatabase(DbContextOptions<IdentityDatabase> options)
     public DbSet<BlogPostEntity> BlogPosts => Set<BlogPostEntity>();
     public DbSet<BlogPostCommentEntity> BlogPostComments => Set<BlogPostCommentEntity>();
     public DbSet<RoadmapMilestoneEntity> RoadmapMilestones => Set<RoadmapMilestoneEntity>();
+    public DbSet<OnboardedAppEntity> OnboardedApps => Set<OnboardedAppEntity>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -214,6 +240,14 @@ public sealed class IdentityDatabase(DbContextOptions<IdentityDatabase> options)
             m.ToTable("RoadmapMilestones");
             m.HasKey(x => x.Id);
             m.HasIndex(x => x.ReleaseKey).IsUnique();
+        });
+        builder.Entity<OnboardedAppEntity>(a =>
+        {
+            a.ToTable("OnboardedApps");
+            a.HasKey(x => x.Id);
+            a.Property(x => x.Id).HasMaxLength(64);
+            a.Property(x => x.ClientId).HasMaxLength(64);
+            a.HasIndex(x => x.ClientId).IsUnique();
         });
     }
 }

@@ -21,7 +21,9 @@ public static class IdentityServices
             throw new InvalidOperationException("ConnectionStrings:Identity must be configured.");
 
         services.Configure<LifeOsOptions>(configuration.GetSection(LifeOsOptions.SectionName));
-        services.AddSingleton<IAppCatalog, ConfiguredAppCatalog>();
+        services.AddMemoryCache();
+        services.AddSingleton<EfAppCatalog>();
+        services.AddSingleton<IAppCatalog>(sp => sp.GetRequiredService<EfAppCatalog>());
 
         services.AddDbContext<IdentityDatabase>(options =>
         {

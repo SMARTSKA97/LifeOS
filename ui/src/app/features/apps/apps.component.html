@@ -9,38 +9,45 @@
 
   @if (loading()) {
     <p role="status">Loading connected applications…</p>
+  } @else if (error()) {
+    <p class="form-error" role="alert">{{ error() }}</p>
   } @else {
     <div class="pub-bento apps-bento">
-      @for (app of apps(); track app.id; let i = $index) {
-        <article class="pub-tile w3" appSpotlight [appReveal]="i * 70" [style.--tile]="toneColor(app.tone)">
-          <div class="card-top">
-            <span class="feature-icon" [class]="app.tone"><i class="pi" [class]="app.icon" aria-hidden="true"></i></span>
-            <span
-              class="status"
-              [class.is-available]="app.status === 'Available' || app.status === 'Live'"
-              [class.is-soon]="app.status === 'Coming Soon'">
-              {{ app.status }}
-            </span>
-          </div>
-          <h2>{{ app.displayName }}</h2>
-          <p>{{ app.description }}</p>
-          <div class="tile-footer">
+    @for (app of apps(); track app.id; let i = $index) {
+      <article class="pub-tile w3" appSpotlight [appReveal]="i * 70" [style.--tile]="toneColor(app.tone)">
+        <div class="card-top">
+          <span class="feature-icon" [class]="app.tone"><i class="pi" [class]="app.icon" aria-hidden="true"></i></span>
+          <span
+            class="status"
+            [class.is-available]="app.status === 'Available' || app.status === 'Live'"
+            [class.is-soon]="app.status === 'Coming Soon'">
+            {{ app.status }}
+          </span>
+        </div>
+        <h2>{{ app.displayName }}</h2>
+        <p>{{ app.description }}</p>
+        <div class="tile-footer flex flex-wrap items-center gap-3">
+          @if (!isInternalRoute(app.launchUrl)) {
+            <a class="button button-primary" [href]="app.launchUrl">
+              Open {{ app.displayName }} <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
+            </a>
             @if (app.settingsRoute) {
               <a class="text-link" [routerLink]="app.settingsRoute">
-                Configure {{ app.displayName }} <i class="pi pi-cog" aria-hidden="true"></i>
-              </a>
-            } @else if (isInternalRoute(app.launchUrl)) {
-              <a class="text-link" [routerLink]="app.launchUrl">
-                Learn more <i class="pi pi-arrow-right" aria-hidden="true"></i>
-              </a>
-            } @else {
-              <a class="button button-primary" [href]="app.launchUrl">
-                Open {{ app.displayName }} <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
+                Configure <i class="pi pi-cog" aria-hidden="true"></i>
               </a>
             }
-          </div>
-        </article>
-      }
+          } @else if (app.settingsRoute) {
+            <a class="text-link" [routerLink]="app.settingsRoute">
+              Configure {{ app.displayName }} <i class="pi pi-cog" aria-hidden="true"></i>
+            </a>
+          } @else {
+            <a class="text-link" [routerLink]="app.launchUrl">
+              Open {{ app.displayName }} <i class="pi pi-arrow-right" aria-hidden="true"></i>
+            </a>
+          }
+        </div>
+      </article>
+    }
     </div>
   }
 </section>

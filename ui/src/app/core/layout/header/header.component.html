@@ -10,6 +10,12 @@
       }
       <a routerLink="/blog" routerLinkActive="is-active">Blog</a>
       <a routerLink="/feedback" routerLinkActive="is-active">Feedback</a>
+      @if (isAdmin()) {
+        <a routerLink="/admin" routerLinkActive="is-active" title="Admin Console" class="inline-flex items-center gap-1.5">
+          <i class="pi pi-shield text-xs text-[var(--accent)]" aria-hidden="true"></i>
+          <span>Admin</span>
+        </a>
+      }
     </nav>
     <div class="header-actions">
       <button

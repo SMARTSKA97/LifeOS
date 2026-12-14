@@ -14,33 +14,7 @@
         </div>
 
         <article class="blog-article" appReveal="60">
-          @for (block of blocks(post.contentMarkdown); track $index) {
-            @if (block.type === 'h2') {
-              <h2>{{ block.text }}</h2>
-            } @else if (block.type === 'h3') {
-              <h3>{{ block.text }}</h3>
-            } @else if (block.type === 'ul') {
-              <ul>
-                @for (item of block.items ?? []; track $index) {
-                  <li>
-                    @for (run of inlineRuns(item); track $index) {
-                      @if (run.kind === 'bold') { <strong>{{ run.text }}</strong> }
-                      @else if (run.kind === 'code') { <code>{{ run.text }}</code> }
-                      @else { {{ run.text }} }
-                    }
-                  </li>
-                }
-              </ul>
-            } @else {
-              <p>
-                @for (run of inlineRuns(block.text ?? ''); track $index) {
-                  @if (run.kind === 'bold') { <strong>{{ run.text }}</strong> }
-                  @else if (run.kind === 'code') { <code>{{ run.text }}</code> }
-                  @else { {{ run.text }} }
-                }
-              </p>
-            }
-          }
+          <lifeos-markdown-viewer [markdown]="post.contentMarkdown" />
         </article>
 
         <section class="blog-article blog-comments" appReveal="120">
@@ -85,7 +59,7 @@
         <p role="status" style="margin-top:24px">Loading posts…</p>
       } @else {
         <div class="pub-bento topics-bento">
-          @for (post of posts(); track post.id; let i = $index) {
+          @for (post of pagedPosts(); track post.id; let i = $index) {
             <article class="pub-tile w3" appSpotlight [appReveal]="i * 70" style="--tile:#38bdf8">
               <div class="card-top">
                 <span class="status is-soon">{{ post.tag }}</span>
@@ -101,6 +75,15 @@
             <p>No published posts yet.</p>
           }
         </div>
+        @if (totalPages() > 1) {
+          <div class="flex items-center justify-between mt-6 text-xs text-[var(--muted)]">
+            <span>Page {{ page() }} of {{ totalPages() }}</span>
+            <div class="flex gap-2">
+              <button class="button button-secondary" type="button" [disabled]="page() <= 1" (click)="page.set(page() - 1)">Prev</button>
+              <button class="button button-secondary" type="button" [disabled]="page() >= totalPages()" (click)="page.set(page() + 1)">Next</button>
+            </div>
+          </div>
+        }
       }
     }
   </section>

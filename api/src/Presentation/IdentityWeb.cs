@@ -75,7 +75,8 @@ internal static class IdentityWeb
                 .SetUserInfoEndpointUris("connect/userinfo")
                 .AllowAuthorizationCodeFlow()
                 .RequireProofKeyForCodeExchange()
-                .SetAuthorizationCodeLifetime(TimeSpan.FromMinutes(2));
+                .SetAuthorizationCodeLifetime(TimeSpan.FromMinutes(2))
+                .RegisterScopes(settings.AllowedScopes.ToArray());
 
             if (!string.IsNullOrWhiteSpace(settings.SigningCertificatePath) && File.Exists(settings.SigningCertificatePath))
             {
@@ -164,8 +165,13 @@ internal static class IdentityWeb
             return Results.Ok(new { field = tokens.FormFieldName, token = tokens.RequestToken });
         });
 
-        app.MapGet("/api/apps", (IAppCatalog catalog) =>
-            Results.Ok(new
+        app.MapGet("/api/apps", async (HttpContext context, IAppCatalog catalog, ISessionStore store, CancellationToken ct) =>
+        {
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is not null && locked)
+                return Results.StatusCode(StatusCodes.Status423Locked);
+
+            return Results.Ok(new
             {
                 apps = catalog.GetAll().Select(a => new
                 {
@@ -177,9 +183,11 @@ internal static class IdentityWeb
                     tone = a.Tone,
                     status = a.Status,
                     launchUrl = a.LaunchUrl,
-                    settingsRoute = a.SettingsRoute
+                    settingsRoute = a.SettingsRoute,
+                    configKeys = a.ConfigKeys
                 })
-            }));
+            });
+        });
 
         app.MapPost("/login", SignInAsync).RequireRateLimiting("login");
         app.MapPost("/login/2fa", SignInTwoFactorAsync).RequireRateLimiting("otp");
@@ -429,6 +437,66 @@ internal static class IdentityWeb
                 : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
         });
 
+        app.MapGet("/api/settings/profile", async (
+            HttpContext context, UserManager<ApplicationUser> users, ISessionStore store, CancellationToken ct) =>
+        {
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null) return Results.Unauthorized();
+
+            return Results.Ok(new
+            {
+                name = user.Name ?? string.Empty,
+                dateOfBirth = user.DateOfBirth?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty,
+                email = user.Email ?? string.Empty,
+                userName = user.UserName ?? string.Empty
+            });
+        });
+
+        app.MapPut("/api/settings/profile", async (
+            HttpContext context,
+            UpdateProfilePayload payload,
+            IAntiforgery antiforgery,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var name = payload.Name?.Trim() ?? string.Empty;
+            if (name.Length is < 1 or > 100 || name.Contains('<') || name.Contains('>'))
+                return Results.BadRequest(new { error = "Enter a valid name (1–100 characters)." });
+
+            DateTime? dob = null;
+            if (!string.IsNullOrWhiteSpace(payload.DateOfBirth))
+            {
+                if (!DateTime.TryParseExact(payload.DateOfBirth.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) ||
+                    parsed.Date > DateTime.UtcNow.Date)
+                {
+                    return Results.BadRequest(new { error = "Enter a valid date of birth (YYYY-MM-DD)." });
+                }
+                dob = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Utc);
+            }
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null) return Results.Unauthorized();
+
+            user.Name = name;
+            user.DateOfBirth = dob;
+            var updated = await users.UpdateAsync(user);
+            return updated.Succeeded
+                ? Results.Ok(new { saved = true })
+                : Results.BadRequest(new { error = string.Join(" ", updated.Errors.Select(e => e.Description)) });
+        });
+
         // ── Uniform Multi-App Feedback Hub ─────────────────────────────────────────────
         var feedbackApi = app.MapGroup("/api/feedback");
         feedbackApi.MapGet("/", async (HttpContext context, string? appId, string? status, ManageFeedback feedback, CancellationToken ct) =>
@@ -456,6 +524,34 @@ internal static class IdentityWeb
             var user = await users.FindByIdAsync(userId);
             var author = user?.Name ?? user?.UserName ?? "LifeOS User";
             var result = await feedback.CreateAsync(userId, author, payload.AppId, payload.Title, payload.Description, payload.Category, ct);
+            return result.IsSuccess
+                ? Results.Created($"/api/feedback/{result.Value!.Id}", result.Value)
+                : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
+        });
+
+        feedbackApi.MapPost("/ingest", async (
+            HttpContext context,
+            IngestFeedbackPayload payload,
+            IOpenIddictApplicationManager appManager,
+            ManageFeedback feedback,
+            CancellationToken ct) =>
+        {
+            var clientId = context.Request.Headers["X-LifeOS-App-Id"].FirstOrDefault()?.Trim();
+            var clientSecret = context.Request.Headers["X-LifeOS-Client-Secret"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
+                return Results.Unauthorized();
+
+            var oidcApp = await appManager.FindByClientIdAsync(clientId, ct);
+            if (oidcApp is null || !await appManager.ValidateClientSecretAsync(oidcApp, clientSecret, ct))
+                return Results.Unauthorized();
+
+            var targetAppId = string.IsNullOrWhiteSpace(payload.AppId) ? clientId : payload.AppId.Trim();
+            if (!string.Equals(targetAppId, clientId, StringComparison.OrdinalIgnoreCase))
+                return Results.BadRequest(new { error = "AppId must match X-LifeOS-App-Id." });
+
+            var author = string.IsNullOrWhiteSpace(payload.AuthorName) ? clientId : payload.AuthorName.Trim();
+            var category = string.IsNullOrWhiteSpace(payload.Category) ? "Bug" : payload.Category.Trim();
+            var result = await feedback.CreateAsync($"app:{clientId}", author, targetAppId, payload.Title, payload.Description, category, ct);
             return result.IsSuccess
                 ? Results.Created($"/api/feedback/{result.Value!.Id}", result.Value)
                 : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
@@ -751,8 +847,53 @@ internal static class IdentityWeb
             return Results.Ok(new { message = $"{target.UserName} promoted to Admin." });
         });
 
+        adminApi.MapPost("/demote", async (
+            HttpContext context,
+            PromoteAdminPayload payload,
+            IAntiforgery antiforgery,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var caller = await users.FindByIdAsync(userId);
+            if (caller is null || !await users.IsInRoleAsync(caller, "Admin"))
+                return Results.Forbid();
+
+            var identifier = payload.Identifier?.Trim() ?? string.Empty;
+            var target = await users.FindByIdAsync(identifier)
+                ?? await users.FindByNameAsync(identifier)
+                ?? await users.FindByEmailAsync(identifier);
+            if (target is null)
+                return Results.NotFound(new { error = "User not found." });
+
+            if (target.Id == userId)
+                return Results.BadRequest(new { error = "You cannot remove your own Admin role." });
+
+            var admins = await users.GetUsersInRoleAsync("Admin");
+            if (admins.Count <= 1 && await users.IsInRoleAsync(target, "Admin"))
+                return Results.BadRequest(new { error = "At least one Admin must remain." });
+
+            if (await users.IsInRoleAsync(target, "Admin"))
+                await users.RemoveFromRoleAsync(target, "Admin");
+
+            return Results.Ok(new { message = $"Admin role removed from {target.UserName}." });
+        });
+
         adminApi.MapGet("/users", async (
-            HttpContext context, UserManager<ApplicationUser> users, ISessionStore store, CancellationToken ct) =>
+            HttpContext context,
+            int? page,
+            int? pageSize,
+            string? search,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            CancellationToken ct) =>
         {
             var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
             if (userId is null) return Results.Unauthorized();
@@ -762,13 +903,96 @@ internal static class IdentityWeb
             if (caller is null || !await users.IsInRoleAsync(caller, "Admin"))
                 return Results.Forbid();
 
+            var currentPage = Math.Max(1, page ?? 1);
+            var size = Math.Clamp(pageSize ?? 20, 1, 100);
+            var query = users.Users.AsQueryable();
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(u =>
+                    (u.UserName != null && u.UserName.ToLower().Contains(term)) ||
+                    (u.Email != null && u.Email.ToLower().Contains(term)) ||
+                    (u.Name != null && u.Name.ToLower().Contains(term)));
+            }
+
+            var totalCount = query.Count();
+            var pageUsers = query
+                .OrderBy(u => u.UserName)
+                .Skip((currentPage - 1) * size)
+                .Take(size)
+                .ToList();
+
             var list = new List<AdminUserSummary>();
-            foreach (var u in users.Users.OrderBy(u => u.UserName).Take(100).ToList())
+            foreach (var u in pageUsers)
             {
                 var r = await users.GetRolesAsync(u);
                 list.Add(new AdminUserSummary(u.Id, u.UserName ?? string.Empty, u.Name, u.Email, r.ToList()));
             }
-            return Results.Ok(new { users = list });
+            return Results.Ok(new { users = list, totalCount, page = currentPage, pageSize = size });
+        });
+
+        adminApi.MapGet("/apps", async (
+            HttpContext context, EfAppCatalog catalog, UserManager<ApplicationUser> users, ISessionStore store, CancellationToken ct) =>
+        {
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var caller = await users.FindByIdAsync(userId);
+            if (caller is null || !await users.IsInRoleAsync(caller, "Admin"))
+                return Results.Forbid();
+
+            return Results.Ok(new { apps = catalog.GetAllIncludingDisabled() });
+        });
+
+        adminApi.MapPost("/apps/upsert", async (
+            HttpContext context,
+            UpsertOnboardedAppRequest payload,
+            IAntiforgery antiforgery,
+            EfAppCatalog catalog,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var caller = await users.FindByIdAsync(userId);
+            if (caller is null || !await users.IsInRoleAsync(caller, "Admin"))
+                return Results.Forbid();
+
+            var result = await catalog.UpsertAsync(payload, ct);
+            return result.IsSuccess
+                ? Results.Ok(result.Value)
+                : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
+        });
+
+        adminApi.MapDelete("/apps/{id}", async (
+            string id,
+            HttpContext context,
+            IAntiforgery antiforgery,
+            EfAppCatalog catalog,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var caller = await users.FindByIdAsync(userId);
+            if (caller is null || !await users.IsInRoleAsync(caller, "Admin"))
+                return Results.Forbid();
+
+            var deleted = await catalog.DeleteAsync(id, ct);
+            return deleted ? Results.NoContent() : Results.NotFound();
         });
 
         var settingsApi = app.MapGroup("/api/settings/apps");
@@ -1074,13 +1298,18 @@ internal static class IdentityWeb
         return string.IsNullOrEmpty(trimmedPortal) ? "/apps" : $"{trimmedPortal}/apps";
     }
 
-    private static async Task<IResult> AuthorizeAsync(HttpContext context, IOptions<LifeOsOptions> options)
+    private static async Task<IResult> AuthorizeAsync(
+        HttpContext context, ISessionStore store, IOptions<LifeOsOptions> options, CancellationToken ct)
     {
         var login = await context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var subject = login.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
         if (!login.Succeeded || string.IsNullOrEmpty(subject))
             return Results.Challenge(new AuthenticationProperties { RedirectUri = context.Request.Path + context.Request.QueryString },
                 [IdentityConstants.ApplicationScheme]);
+
+        var (_, locked) = await GetUnlockedUserAsync(context, store, ct);
+        if (locked)
+            return Results.Redirect("/apps?locked=1");
 
         var request = context.GetOpenIddictServerRequest();
         if (request is null)
@@ -1090,6 +1319,10 @@ internal static class IdentityWeb
         identity.AddClaim(new Claim(Claims.Subject, subject).SetDestinations(Destinations.AccessToken, Destinations.IdentityToken));
         if (login.Principal?.Identity?.Name is { } name)
             identity.AddClaim(new Claim(Claims.PreferredUsername, name).SetDestinations(Destinations.IdentityToken));
+        if (login.Principal?.FindFirstValue(ClaimTypes.Email) is { } email)
+            identity.AddClaim(new Claim(Claims.Email, email).SetDestinations(Destinations.IdentityToken));
+        if (login.Principal?.FindFirstValue(ClaimTypes.Name) is { } fullName)
+            identity.AddClaim(new Claim(Claims.Name, fullName).SetDestinations(Destinations.IdentityToken));
         identity.SetScopes(request.GetScopes().Intersect(options.Value.AllowedScopes, StringComparer.Ordinal));
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -1129,9 +1362,11 @@ internal static class IdentityWeb
     private sealed record TwoFactorCodePayload(string? Code);
     private sealed record PasscodePayload(string? Passcode);
     private sealed record CreateFeedbackPayload(string? AppId, string? Title, string? Description, string? Category);
+    private sealed record IngestFeedbackPayload(string? AppId, string? Title, string? Description, string? Category, string? AuthorName);
     private sealed record CreateCommentPayload(string? Body);
     private sealed record FeedbackStatusPayload(string? Status, string? TargetRelease = null);
     private sealed record CreateBlogCommentPayload(string? Slug, string? Body);
     private sealed record BootstrapAdminPayload(string? SecretKey);
     private sealed record PromoteAdminPayload(string? Identifier);
+    private sealed record UpdateProfilePayload(string? Name, string? DateOfBirth);
 }

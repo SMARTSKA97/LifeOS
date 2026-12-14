@@ -1,9 +1,9 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { AuthService, type FeedbackComment, type FeedbackItem } from '../../core/services/auth.service';
+import { AuthService, type FeedbackComment, type FeedbackItem, type OnboardedApp } from '../../core/services/auth.service';
 import { RevealDirective, SpotlightDirective } from '../../shared/directives/reveal.directive';
 
 @Component({
@@ -18,7 +18,15 @@ export class FeedbackComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
 
-  readonly appFilters = ['all', 'lifeos', 'finplanner', 'healthos'] as const;
+  readonly availableApps = signal<OnboardedApp[]>([]);
+  readonly appFilters = computed(() => ['all', 'lifeos', ...this.availableApps().filter(a => a.id !== 'lifeos').map(a => a.id)]);
+  readonly page = signal(1);
+  readonly pageSize = 8;
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.items().length / this.pageSize)));
+  readonly pagedItems = computed(() => {
+    const start = (this.page() - 1) * this.pageSize;
+    return this.items().slice(start, start + this.pageSize);
+  });
   readonly statusFilters = ['All', 'Open', 'Planned', 'In Progress', 'Shipped'] as const;
 
   readonly selectedApp = signal<string>(this.route.snapshot.queryParamMap.get('app') ?? 'all');
@@ -43,6 +51,14 @@ export class FeedbackComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    this.auth
+      .getApps()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: res => this.availableApps.set(res.apps),
+        error: () => {}
+      });
+
     this.auth
       .getSession()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -69,12 +85,19 @@ export class FeedbackComponent implements OnInit {
 
   setAppFilter(app: string): void {
     this.selectedApp.set(app);
+    this.page.set(1);
     this.loadItems();
   }
 
   setStatusFilter(status: string): void {
     this.selectedStatus.set(status);
+    this.page.set(1);
     this.loadItems();
+  }
+
+  appLabel(id: string): string {
+    if (id === 'lifeos') return 'LifeOS Hub';
+    return this.availableApps().find(a => a.id === id)?.displayName ?? id;
   }
 
   submitFeedback(): void {

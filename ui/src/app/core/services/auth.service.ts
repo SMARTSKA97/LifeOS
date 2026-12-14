@@ -75,6 +75,8 @@ export interface RoadmapMilestone {
   status: string;
   sortOrder: number;
   updatedUtc: string;
+  targetDate?: string | null;
+  shippedDate?: string | null;
 }
 
 export interface RoadmapPhaseView {
@@ -139,6 +141,43 @@ export interface OnboardedApp {
   status: string;
   launchUrl: string;
   settingsRoute?: string | null;
+  configKeys?: Record<string, boolean>;
+}
+
+export interface AdminOnboardedApp extends OnboardedApp {
+  clientId: string;
+  backChannelLogoutUri?: string | null;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  isEnabled: boolean;
+  sortOrder: number;
+}
+
+export interface UpsertOnboardedAppPayload {
+  id: string;
+  clientId?: string | null;
+  clientSecret?: string | null;
+  displayName: string;
+  description: string;
+  category: string;
+  icon: string;
+  tone: string;
+  status: string;
+  launchUrl: string;
+  settingsRoute?: string | null;
+  backChannelLogoutUri?: string | null;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  configKeys: Record<string, boolean>;
+  isEnabled: boolean;
+  sortOrder: number;
+}
+
+export interface UserProfile {
+  name: string;
+  dateOfBirth: string;
+  email: string;
+  userName: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -232,7 +271,16 @@ export class AuthService {
   }
 
   logout(): Observable<void> {
-    return this.postWithCsrf<void>('/api/auth/logout', {});
+    return this.getFormToken(true).pipe(
+      switchMap(antiforgery =>
+        this.http.post<void>('/api/auth/logout', {}, {
+          headers: new HttpHeaders({ 'X-XSRF-TOKEN': antiforgery.token })
+        })
+      ),
+      tap(() => {
+        this.cachedToken = null;
+      })
+    );
   }
 
   getAppConfig(appId: string): Observable<{ items: MaskedAppConfigItem[] }> {
@@ -372,6 +420,8 @@ export class AuthService {
     summary: string;
     status: string;
     sortOrder: number;
+    targetDate?: string | null;
+    shippedDate?: string | null;
   }): Observable<RoadmapMilestone> {
     return this.postWithCsrf<RoadmapMilestone>('/api/roadmap/admin/upsert', payload);
   }
@@ -439,8 +489,55 @@ export class AuthService {
     return this.postWithCsrf<{ message: string }>('/api/admin/promote', { identifier });
   }
 
-  getAdminUsers(): Observable<{ users: AdminUserSummary[] }> {
-    return this.http.get<{ users: AdminUserSummary[] }>('/api/admin/users');
+  demoteAdmin(identifier: string): Observable<{ message: string }> {
+    return this.postWithCsrf<{ message: string }>('/api/admin/demote', { identifier });
+  }
+
+  getAdminUsers(
+    page = 1,
+    pageSize = 10,
+    search = ''
+  ): Observable<{ users: AdminUserSummary[]; totalCount: number; page: number; pageSize: number }> {
+    let params = new HttpParams().set('page', String(page)).set('pageSize', String(pageSize));
+    if (search.trim()) params = params.set('search', search.trim());
+    return this.http.get<{ users: AdminUserSummary[]; totalCount: number; page: number; pageSize: number }>(
+      '/api/admin/users',
+      { params }
+    );
+  }
+
+  getAdminApps(): Observable<{ apps: AdminOnboardedApp[] }> {
+    return this.http.get<{ apps: AdminOnboardedApp[] }>('/api/admin/apps');
+  }
+
+  upsertAdminApp(payload: UpsertOnboardedAppPayload): Observable<AdminOnboardedApp> {
+    return this.postWithCsrf<AdminOnboardedApp>('/api/admin/apps/upsert', payload);
+  }
+
+  deleteAdminApp(id: string): Observable<void> {
+    return this.getFormToken().pipe(
+      switchMap(antiforgery =>
+        this.http.delete<void>(`/api/admin/apps/${encodeURIComponent(id)}`, {
+          headers: new HttpHeaders({ 'X-XSRF-TOKEN': antiforgery.token })
+        })
+      )
+    );
+  }
+
+  getProfile(): Observable<UserProfile> {
+    return this.http.get<UserProfile>('/api/settings/profile');
+  }
+
+  saveProfile(name: string, dateOfBirth: string): Observable<{ saved: boolean }> {
+    return this.getFormToken().pipe(
+      switchMap(antiforgery =>
+        this.http.put<{ saved: boolean }>(
+          '/api/settings/profile',
+          { name, dateOfBirth: dateOfBirth || null },
+          { headers: new HttpHeaders({ 'X-XSRF-TOKEN': antiforgery.token }) }
+        )
+      )
+    );
   }
 
   private postWithCsrf<T>(url: string, body: unknown): Observable<T> {

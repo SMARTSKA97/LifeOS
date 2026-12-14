@@ -51,6 +51,12 @@
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   <span class="status">{{ phase.milestone.timeframe }}</span>
                   <span class="status">{{ phase.milestone.appId }}</span>
+                  @if (phase.milestone.targetDate) {
+                    <span class="status">Target: {{ phase.milestone.targetDate }}</span>
+                  }
+                  @if (phase.milestone.shippedDate) {
+                    <span class="status is-available">Shipped: {{ phase.milestone.shippedDate }}</span>
+                  }
                 </div>
                 <span
                   class="status"

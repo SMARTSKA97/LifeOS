@@ -9,8 +9,11 @@ internal sealed class EfRoadmapStore(IdentityDatabase db) : IRoadmapStore
     public async Task<IReadOnlyList<RoadmapMilestoneModel>> GetMilestonesAsync(CancellationToken cancellationToken = default) =>
         await db.RoadmapMilestones.AsNoTracking()
             .OrderBy(m => m.SortOrder)
+            .ThenBy(m => m.TargetDate ?? DateOnly.MaxValue)
             .ThenBy(m => m.Title)
-            .Select(m => new RoadmapMilestoneModel(m.Id, m.ReleaseKey, m.Title, m.Timeframe, m.AppId, m.Summary, m.Status, m.SortOrder, m.UpdatedUtc))
+            .Select(m => new RoadmapMilestoneModel(
+                m.Id, m.ReleaseKey, m.Title, m.Timeframe, m.AppId, m.Summary, m.Status,
+                m.SortOrder, m.UpdatedUtc, m.TargetDate, m.ShippedDate))
             .ToListAsync(cancellationToken);
 
     public async Task<RoadmapMilestoneModel> UpsertMilestoneAsync(
@@ -34,11 +37,13 @@ internal sealed class EfRoadmapStore(IdentityDatabase db) : IRoadmapStore
                 Summary = request.Summary ?? string.Empty,
                 Status = request.Status ?? "Planned",
                 SortOrder = request.SortOrder,
+                TargetDate = request.TargetDate,
+                ShippedDate = request.ShippedDate,
                 UpdatedUtc = now
             };
             db.RoadmapMilestones.Add(entity);
             await db.SaveChangesAsync(cancellationToken);
-            return new RoadmapMilestoneModel(entity.Id, entity.ReleaseKey, entity.Title, entity.Timeframe, entity.AppId, entity.Summary, entity.Status, entity.SortOrder, entity.UpdatedUtc);
+            return new RoadmapMilestoneModel(entity.Id, entity.ReleaseKey, entity.Title, entity.Timeframe, entity.AppId, entity.Summary, entity.Status, entity.SortOrder, entity.UpdatedUtc, entity.TargetDate, entity.ShippedDate);
         }
 
         existing.ReleaseKey = request.ReleaseKey!;
@@ -48,10 +53,12 @@ internal sealed class EfRoadmapStore(IdentityDatabase db) : IRoadmapStore
         existing.Summary = request.Summary ?? string.Empty;
         existing.Status = request.Status ?? "Planned";
         existing.SortOrder = request.SortOrder;
+        existing.TargetDate = request.TargetDate;
+        existing.ShippedDate = request.ShippedDate;
         existing.UpdatedUtc = now;
 
         await db.SaveChangesAsync(cancellationToken);
-        return new RoadmapMilestoneModel(existing.Id, existing.ReleaseKey, existing.Title, existing.Timeframe, existing.AppId, existing.Summary, existing.Status, existing.SortOrder, existing.UpdatedUtc);
+        return new RoadmapMilestoneModel(existing.Id, existing.ReleaseKey, existing.Title, existing.Timeframe, existing.AppId, existing.Summary, existing.Status, existing.SortOrder, existing.UpdatedUtc, existing.TargetDate, existing.ShippedDate);
     }
 
     public async Task<bool> DeleteMilestoneAsync(string id, CancellationToken cancellationToken = default)

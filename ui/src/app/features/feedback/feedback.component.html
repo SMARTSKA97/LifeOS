@@ -9,9 +9,9 @@
     </div>
 
     <div class="filters" role="group" aria-label="Filter by app">
-      @for (app of appFilters; track app) {
+      @for (app of appFilters(); track app) {
         <button type="button" (click)="setAppFilter(app)" [attr.aria-pressed]="selectedApp() === app">
-          {{ app === 'all' ? 'All apps' : app }}
+          {{ app === 'all' ? 'All apps' : appLabel(app) }}
         </button>
       }
     </div>
@@ -42,8 +42,11 @@
               Application
               <select formControlName="appId">
                 <option value="lifeos">LifeOS Hub</option>
-                <option value="finplanner">Finplanner</option>
-                <option value="healthos">HealthOS</option>
+                @for (app of availableApps(); track app.id) {
+                  @if (app.id !== 'lifeos') {
+                    <option [value]="app.id">{{ app.displayName }}</option>
+                  }
+                }
               </select>
             </label>
             <label>
@@ -78,7 +81,7 @@
           <p>No feedback items match this filter yet. Be the first to share an idea!</p>
         } @else {
           <div class="feedback-list">
-            @for (item of items(); track item.id) {
+            @for (item of pagedItems(); track item.id) {
               <article class="feedback-row">
                 <button
                   type="button"
@@ -123,6 +126,15 @@
               </article>
             }
           </div>
+          @if (totalPages() > 1) {
+            <div class="flex items-center justify-between mt-4 text-xs text-[var(--muted)]">
+              <span>Page {{ page() }} of {{ totalPages() }}</span>
+              <div class="flex gap-2">
+                <button class="button button-secondary" type="button" [disabled]="page() <= 1" (click)="page.set(page() - 1)">Prev</button>
+                <button class="button button-secondary" type="button" [disabled]="page() >= totalPages()" (click)="page.set(page() + 1)">Next</button>
+              </div>
+            </div>
+          }
         }
       </div>
     </div>

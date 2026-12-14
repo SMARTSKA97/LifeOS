@@ -21,6 +21,8 @@ public sealed class OnboardedAppDefinition
     public List<string> RedirectUris { get; set; } = [];
     public List<string> PostLogoutRedirectUris { get; set; } = [];
     public Dictionary<string, bool> ConfigKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool IsEnabled { get; set; } = true;
+    public int SortOrder { get; set; }
 }
 
 /// <summary>

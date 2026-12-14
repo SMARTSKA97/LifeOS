@@ -45,7 +45,9 @@ public sealed record RoadmapMilestoneModel(
     string Summary,
     string Status,
     int SortOrder,
-    DateTime UpdatedUtc);
+    DateTime UpdatedUtc,
+    DateOnly? TargetDate = null,
+    DateOnly? ShippedDate = null);
 
 public sealed record RoadmapPhaseView(
     RoadmapMilestoneModel Milestone,

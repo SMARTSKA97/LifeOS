@@ -19,8 +19,18 @@ public sealed class LifeOsOptions
     public string? SigningCertificatePassword { get; set; }
     public List<string> AllowedScopes { get; set; } = ["openid", "profile", "email"];
     public DemoUserOptions DemoUser { get; set; } = new();
+    public AdminSeedOptions AdminSeed { get; set; } = new();
     public RateLimitingOptions RateLimiting { get; set; } = new();
     public List<OnboardedAppDefinition> Apps { get; set; } = [];
+}
+
+public sealed class AdminSeedOptions
+{
+    public bool Enabled { get; set; }
+    public string UserName { get; set; } = "admin";
+    public string Name { get; set; } = "LifeOS Admin";
+    public string? Email { get; set; }
+    public string? Password { get; set; }
 }
 
 public sealed class DemoUserOptions

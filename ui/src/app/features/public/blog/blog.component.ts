@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -8,23 +8,13 @@ import {
   type BlogPostDetail,
   type BlogPostSummary
 } from '../../../core/services/auth.service';
+import { MarkdownViewerComponent } from '../../../shared/components/markdown-viewer/markdown-viewer.component';
 import { RevealDirective, SpotlightDirective } from '../../../shared/directives/reveal.directive';
-
-export interface ArticleBlock {
-  type: 'h2' | 'h3' | 'p' | 'ul';
-  text?: string;
-  items?: string[];
-}
-
-export interface InlineRun {
-  kind: 'text' | 'bold' | 'code';
-  text: string;
-}
 
 @Component({
   selector: 'lifeos-blog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, RouterLink, RevealDirective, SpotlightDirective],
+  imports: [ReactiveFormsModule, RouterLink, RevealDirective, SpotlightDirective, MarkdownViewerComponent],
   templateUrl: './blog.component.html'
 })
 export class BlogComponent implements OnInit {
@@ -41,6 +31,13 @@ export class BlogComponent implements OnInit {
   readonly signedIn = signal(false);
   readonly selectedTag = signal('All');
   readonly tags = ['All', 'Platform', 'Trust & SSO', 'Finplanner', 'HealthOS'] as const;
+  readonly page = signal(1);
+  readonly pageSize = 6;
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.posts().length / this.pageSize)));
+  readonly pagedPosts = computed(() => {
+    const start = (this.page() - 1) * this.pageSize;
+    return this.posts().slice(start, start + this.pageSize);
+  });
 
   readonly commentForm = this.fb.nonNullable.group({
     body: ['', [Validators.required, Validators.minLength(2), Validators.maxLength(2000)]]
@@ -107,46 +104,6 @@ export class BlogComponent implements OnInit {
   readMinutes(markdown: string): number {
     const words = markdown.trim().split(/\s+/).filter(Boolean).length;
     return Math.max(1, Math.ceil(words / 180));
-  }
-
-  blocks(markdown: string): ArticleBlock[] {
-    const rawBlocks = markdown
-      .split(/\n{2,}/)
-      .map(b => b.trim())
-      .filter(Boolean);
-
-    return rawBlocks.map(block => {
-      if (block.startsWith('### ')) {
-        return { type: 'h3', text: block.slice(4).trim() };
-      }
-      if (block.startsWith('## ')) {
-        return { type: 'h2', text: block.slice(3).trim() };
-      }
-      const lines = block.split('\n').map(l => l.trim());
-      if (lines.every(l => l.startsWith('- '))) {
-        return { type: 'ul', items: lines.map(l => l.slice(2).trim()) };
-      }
-      return { type: 'p', text: block };
-    });
-  }
-
-  inlineRuns(text: string): InlineRun[] {
-    const runs: InlineRun[] = [];
-    const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
-    let last = 0;
-    for (const match of text.matchAll(regex)) {
-      const idx = match.index ?? 0;
-      if (idx > last) runs.push({ kind: 'text', text: text.slice(last, idx) });
-      const token = match[0];
-      if (token.startsWith('**')) {
-        runs.push({ kind: 'bold', text: token.slice(2, -2) });
-      } else {
-        runs.push({ kind: 'code', text: token.slice(1, -1) });
-      }
-      last = idx + token.length;
-    }
-    if (last < text.length) runs.push({ kind: 'text', text: text.slice(last) });
-    return runs;
   }
 
   submitComment(): void {
