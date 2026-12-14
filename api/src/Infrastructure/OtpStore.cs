@@ -53,6 +53,26 @@ internal sealed class RedisOtpStore(
         }
     }
 
+    private const string VerifyOtpLua = """
+        local attempts = redis.call('INCR', KEYS[2])
+        if attempts == 1 then
+            redis.call('EXPIRE', KEYS[2], 600)
+        end
+        if attempts > tonumber(ARGV[2]) then
+            redis.call('DEL', KEYS[1])
+            return 2
+        end
+        local stored = redis.call('GET', KEYS[1])
+        if not stored or stored ~= ARGV[1] then
+            return 1
+        end
+        redis.call('DEL', KEYS[2])
+        if tonumber(ARGV[3]) == 1 then
+            redis.call('DEL', KEYS[1])
+        end
+        return 0
+        """;
+
     public async Task<OtpVerificationStatus> VerifyOtpAsync(
         string otpKey,
         string attemptsKey,
@@ -67,25 +87,17 @@ internal sealed class RedisOtpStore(
 
         try
         {
-            var attempts = (int)await Db.StringIncrementAsync(attemptsKey);
-            if (attempts == 1)
-                await Db.KeyExpireAsync(attemptsKey, TimeSpan.FromMinutes(10));
+            var code = (int)await Db.ScriptEvaluateAsync(
+                VerifyOtpLua,
+                [(RedisKey)otpKey, (RedisKey)attemptsKey],
+                [expectedHash, maxAttempts, consumeOnSuccess ? 1 : 0]);
 
-            if (attempts > maxAttempts)
+            return code switch
             {
-                await Db.KeyDeleteAsync(otpKey);
-                return OtpVerificationStatus.TooManyAttempts;
-            }
-
-            var stored = await Db.StringGetAsync(otpKey);
-            if (stored.IsNullOrEmpty || !FixedTimeEquals(stored.ToString(), expectedHash))
-                return OtpVerificationStatus.InvalidOrExpired;
-
-            await Db.KeyDeleteAsync(attemptsKey);
-            if (consumeOnSuccess)
-                await Db.KeyDeleteAsync(otpKey);
-
-            return OtpVerificationStatus.Valid;
+                0 => OtpVerificationStatus.Valid,
+                2 => OtpVerificationStatus.TooManyAttempts,
+                _ => OtpVerificationStatus.InvalidOrExpired
+            };
         }
         catch (RedisException ex)
         {
@@ -155,7 +167,7 @@ internal sealed class RedisOtpStore(
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 }
 
-internal sealed class MemoryOtpStore(IMemoryCache cache) : IOtpStore
+public sealed class MemoryOtpStore(IMemoryCache cache) : IOtpStore
 {
     private readonly Lock _gate = new();
 

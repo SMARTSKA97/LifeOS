@@ -11,7 +11,6 @@ import {
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import mermaid from 'mermaid';
 
 let mermaidInitialized = false;
 
@@ -109,12 +108,13 @@ export class MarkdownViewerComponent {
     const targets = root.querySelectorAll('pre code.language-mermaid, .language-mermaid, pre.mermaid');
     if (targets.length === 0) return;
 
+    const { default: mermaid } = await import('mermaid');
     if (!mermaidInitialized) {
       const isDark = document.documentElement.dataset['theme'] === 'dark';
       mermaid.initialize({
         startOnLoad: false,
         theme: isDark ? 'dark' : 'default',
-        securityLevel: 'antiscript',
+        securityLevel: 'strict',
         fontFamily: 'inherit'
       });
       mermaidInitialized = true;
@@ -142,7 +142,8 @@ export class MarkdownViewerComponent {
       el.onclick = () => {
         const svg = el.querySelector('svg')?.outerHTML;
         if (svg) {
-          this.expandedSvg.set(this.sanitizer.bypassSecurityTrustHtml(svg));
+          const cleanSvg = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } });
+          this.expandedSvg.set(this.sanitizer.bypassSecurityTrustHtml(cleanSvg));
         }
       };
     });

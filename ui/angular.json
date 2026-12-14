@@ -18,7 +18,11 @@
             "styles": ["node_modules/primeicons/primeicons.css", "src/styles.css"],
             "deployUrl": "/portal-assets/",
             "optimization": { "scripts": true, "styles": { "inlineCritical": false } },
-            "outputHashing": "all"
+            "outputHashing": "all",
+            "budgets": [
+              { "type": "initial", "maximumWarning": "450kB", "maximumError": "600kB" },
+              { "type": "anyComponentStyle", "maximumWarning": "8kB", "maximumError": "16kB" }
+            ]
           },
           "configurations": {
             "development": {

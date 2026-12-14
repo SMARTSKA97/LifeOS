@@ -75,6 +75,45 @@ import { SpotlightDirective } from '../../../shared/directives/reveal.directive'
           </div>
         </form>
       </article>
+
+      <article class="pub-tile w3" appSpotlight style="--tile:#10b981">
+        <div class="card-top">
+          <span class="feature-icon mint"><i class="pi pi-key" aria-hidden="true"></i></span>
+          <span class="status is-available">Password</span>
+        </div>
+        <h2 class="pub-h3">Change Password</h2>
+        <p class="mb-4">Use at least 15 characters. Changing your password signs out all other active devices.</p>
+        <form [formGroup]="passwordForm" (ngSubmit)="changePassword()" class="settings-form">
+          <label>
+            Current Password
+            <input formControlName="currentPassword" type="password" autocomplete="current-password">
+          </label>
+          <label>
+            New Password
+            <input formControlName="newPassword" type="password" autocomplete="new-password" placeholder="15+ characters">
+          </label>
+          <button class="button button-primary" type="submit">Update password</button>
+        </form>
+      </article>
+
+      <article class="pub-tile w3" appSpotlight style="--tile:#ef4444">
+        <div class="card-top">
+          <span class="feature-icon amber"><i class="pi pi-database" aria-hidden="true"></i></span>
+          <span class="status">Privacy</span>
+        </div>
+        <h2 class="pub-h3">Data Export &amp; Account Deletion</h2>
+        <p class="mb-4">Download your LifeOS account metadata (excluding encrypted vault secrets) or permanently delete your account.</p>
+        <div class="step-actions mb-4">
+          <button class="button button-secondary" type="button" (click)="exportData()">Export my data (JSON)</button>
+        </div>
+        <form [formGroup]="deleteForm" (ngSubmit)="deleteAccount()" class="settings-form">
+          <label>
+            Confirm password to permanently delete account
+            <input formControlName="password" type="password" autocomplete="current-password" placeholder="Current password">
+          </label>
+          <button class="button button-secondary" type="submit" style="border-color:rgba(239,68,68,0.5);color:#f87171">Delete my account</button>
+        </form>
+      </article>
     </div>
   `
 })
@@ -97,6 +136,15 @@ export class SettingsSecurityTabComponent implements OnInit {
 
   readonly passcodeForm = this.fb.nonNullable.group({
     passcode: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]]
+  });
+
+  readonly passwordForm = this.fb.nonNullable.group({
+    currentPassword: ['', [Validators.required]],
+    newPassword: ['', [Validators.required, Validators.minLength(15)]]
+  });
+
+  readonly deleteForm = this.fb.nonNullable.group({
+    password: ['', [Validators.required]]
   });
 
   ngOnInit(): void {
@@ -162,6 +210,56 @@ export class SettingsSecurityTabComponent implements OnInit {
     this.auth.lockSession().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => location.reload(),
       error: (err: HttpErrorResponse) => this.error.emit(err.error?.error || 'Set a 6-digit passcode first.')
+    });
+  }
+
+  changePassword(): void {
+    if (this.passwordForm.invalid) {
+      this.error.emit('Enter your current password and a new password (15+ characters).');
+      return;
+    }
+    this.notice.emit('');
+    this.error.emit('');
+    const { currentPassword, newPassword } = this.passwordForm.getRawValue();
+    this.auth.changePassword(currentPassword, newPassword).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: res => {
+        this.passwordForm.reset();
+        this.notice.emit(`Password updated. Signed out ${res.otherSessionsRevoked} other device(s).`);
+      },
+      error: (err: HttpErrorResponse) => this.error.emit(err.error?.error || 'Could not update password.')
+    });
+  }
+
+  exportData(): void {
+    this.notice.emit('');
+    this.error.emit('');
+    this.auth.exportAccountData().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: data => {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `lifeos-account-export-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        this.notice.emit('Account export downloaded.');
+      },
+      error: () => this.error.emit('Could not export account data.')
+    });
+  }
+
+  deleteAccount(): void {
+    if (this.deleteForm.invalid) {
+      this.error.emit('Enter your password to confirm account deletion.');
+      return;
+    }
+    this.notice.emit('');
+    this.error.emit('');
+    this.auth.deleteAccount(this.deleteForm.controls.password.value).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        window.location.href = '/';
+      },
+      error: (err: HttpErrorResponse) => this.error.emit(err.error?.error || 'Could not delete account.')
     });
   }
 }

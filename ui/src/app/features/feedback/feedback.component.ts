@@ -22,12 +22,40 @@ export class FeedbackComponent implements OnInit {
   readonly appFilters = computed(() => ['all', 'lifeos', ...this.availableApps().filter(a => a.id !== 'lifeos').map(a => a.id)]);
   readonly page = signal(1);
   readonly pageSize = 8;
-  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.items().length / this.pageSize)));
+  readonly searchQuery = signal('');
+  readonly sortBy = signal<'newest' | 'votes'>('newest');
+  readonly onlyMine = signal(false);
+  readonly ownIds = signal<Set<string>>(new Set());
+  readonly draftTitle = signal('');
+
+  readonly filteredItems = computed(() => {
+    const q = this.searchQuery().trim().toLowerCase();
+    const mine = this.onlyMine();
+    const own = this.ownIds();
+    const sort = this.sortBy();
+
+    return this.items()
+      .filter(item => (!mine || own.has(item.id)) &&
+        (!q || item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q)))
+      .sort((a, b) => (sort === 'votes' ? b.voteCount - a.voteCount : 0));
+  });
+
+  readonly similarSuggestions = computed(() => {
+    const q = this.draftTitle().trim().toLowerCase();
+    if (q.length < 4) return [];
+    const words = q.split(/\s+/).filter(w => w.length >= 3);
+    if (words.length === 0) return [];
+    return this.items()
+      .filter(i => words.some(w => i.title.toLowerCase().includes(w)))
+      .slice(0, 3);
+  });
+
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.filteredItems().length / this.pageSize)));
   readonly pagedItems = computed(() => {
     const start = (this.page() - 1) * this.pageSize;
-    return this.items().slice(start, start + this.pageSize);
+    return this.filteredItems().slice(start, start + this.pageSize);
   });
-  readonly statusFilters = ['All', 'Open', 'Planned', 'In Progress', 'Shipped'] as const;
+  readonly statusFilters = ['All', 'Open', 'Under Process', 'Planned', 'In Progress', 'Shipped'] as const;
 
   readonly selectedApp = signal<string>(this.route.snapshot.queryParamMap.get('app') ?? 'all');
   readonly selectedStatus = signal<string>('All');
@@ -40,7 +68,7 @@ export class FeedbackComponent implements OnInit {
   readonly comments = signal<FeedbackComment[]>([]);
 
   readonly form = this.fb.nonNullable.group({
-    appId: ['lifeos', [Validators.required]],
+    appId: [this.selectedApp() === 'all' ? 'lifeos' : this.selectedApp(), [Validators.required]],
     category: ['Feature', [Validators.required]],
     title: ['', [Validators.required, Validators.minLength(4), Validators.maxLength(160)]],
     description: ['', [Validators.required, Validators.minLength(10), Validators.maxLength(4000)]]
@@ -77,6 +105,7 @@ export class FeedbackComponent implements OnInit {
       .subscribe({
         next: res => {
           this.items.set(res.items);
+          this.ownIds.set(new Set(res.ownIds ?? []));
           this.loading.set(false);
         },
         error: () => this.loading.set(false)
@@ -148,6 +177,13 @@ export class FeedbackComponent implements OnInit {
       .getFeedbackComments(itemId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({ next: res => this.comments.set(res.comments) });
+  }
+
+  deleteOwn(item: FeedbackItem): void {
+    this.auth.deleteFeedback(item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => this.loadItems(),
+      error: (err: HttpErrorResponse) => this.errorMessage.set(err.error?.error || 'Could not delete feedback.')
+    });
   }
 
   addComment(itemId: string): void {

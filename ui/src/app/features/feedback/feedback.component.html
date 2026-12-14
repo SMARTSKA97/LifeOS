@@ -60,8 +60,19 @@
             </label>
             <label>
               Title
-              <input formControlName="title" placeholder="Short summary" maxlength="160">
+              <input formControlName="title" (input)="draftTitle.set($any($event.target).value)" placeholder="Short summary" maxlength="160">
             </label>
+            @if (similarSuggestions().length > 0) {
+              <div class="rounded-xl border border-[var(--line)] p-3 text-xs bg-[var(--bg)] space-y-1">
+                <strong class="block text-[var(--muted)]">Similar existing requests (upvote instead?):</strong>
+                @for (sim of similarSuggestions(); track sim.id) {
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="truncate">{{ sim.title }}</span>
+                    <button type="button" class="text-link-button" (click)="toggleVote(sim)">▲ {{ sim.voteCount }}</button>
+                  </div>
+                }
+              </div>
+            }
             <label>
               Details
               <textarea formControlName="description" rows="4" placeholder="What would help?" maxlength="4000"></textarea>
@@ -74,10 +85,39 @@
       </article>
 
       <div class="pub-tile w4">
-        <h2 class="pub-h3">Community &amp; Roadmap Queue</h2>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h2 class="pub-h3 m-0">Community &amp; Roadmap Queue</h2>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              [value]="searchQuery()"
+              (input)="searchQuery.set($any($event.target).value); page.set(1)"
+              placeholder="Search feedback…"
+              aria-label="Search feedback"
+              class="px-3 py-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)] text-xs">
+            <select
+              [value]="sortBy()"
+              (change)="sortBy.set($any($event.target).value); page.set(1)"
+              aria-label="Sort feedback"
+              class="px-3 py-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)] text-xs">
+              <option value="newest">Newest</option>
+              <option value="votes">Most voted</option>
+            </select>
+            @if (signedIn()) {
+              <button
+                type="button"
+                class="button button-secondary"
+                style="padding:6px 12px;font-size:12px"
+                [style.border-color]="onlyMine() ? 'var(--accent)' : null"
+                (click)="onlyMine.set(!onlyMine()); page.set(1)">
+                My feedback
+              </button>
+            }
+          </div>
+        </div>
         @if (loading()) {
           <p role="status">Loading feedback…</p>
-        } @else if (items().length === 0) {
+        } @else if (filteredItems().length === 0) {
           <p>No feedback items match this filter yet. Be the first to share an idea!</p>
         } @else {
           <div class="feedback-list">
@@ -105,6 +145,9 @@
                     <button class="text-link-button" type="button" (click)="openComments(item.id)">
                       {{ item.commentCount }} comments
                     </button>
+                    @if (ownIds().has(item.id) && item.status === 'Open') {
+                      <button class="text-link-button" type="button" (click)="deleteOwn(item)">Delete</button>
+                    }
                   </div>
                   @if (activeItemId() === item.id) {
                     <div class="comments-box">

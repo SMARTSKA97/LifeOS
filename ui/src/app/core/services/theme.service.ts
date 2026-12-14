@@ -31,6 +31,21 @@ export class ThemeService {
     }
   }
 
+  setPreference(theme: string): void {
+    const normalized = theme.trim().toLowerCase();
+    try {
+      if (normalized === 'light' || normalized === 'dark') {
+        localStorage.setItem(THEME_STORAGE_KEY, normalized);
+        this.apply(normalized === 'dark');
+        return;
+      }
+      localStorage.removeItem(THEME_STORAGE_KEY);
+    } catch {
+    }
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    this.apply(prefersDark);
+  }
+
   private readSavedTheme(): string | null {
     try {
       return localStorage.getItem(THEME_STORAGE_KEY);

@@ -367,11 +367,21 @@ export class AuthService {
     );
   }
 
-  getFeedback(appId?: string, status?: string): Observable<{ items: FeedbackItem[] }> {
+  getFeedback(appId?: string, status?: string): Observable<{ items: FeedbackItem[]; ownIds?: string[] }> {
     let params = new HttpParams();
     if (appId) params = params.set('appId', appId);
     if (status) params = params.set('status', status);
-    return this.http.get<{ items: FeedbackItem[] }>('/api/feedback', { params });
+    return this.http.get<{ items: FeedbackItem[]; ownIds?: string[] }>('/api/feedback', { params });
+  }
+
+  deleteFeedback(id: string): Observable<void> {
+    return this.getFormToken().pipe(
+      switchMap(antiforgery =>
+        this.http.delete<void>(`/api/feedback/${encodeURIComponent(id)}`, {
+          headers: new HttpHeaders({ 'X-XSRF-TOKEN': antiforgery.token })
+        })
+      )
+    );
   }
 
   createFeedback(payload: {
@@ -538,6 +548,21 @@ export class AuthService {
         )
       )
     );
+  }
+
+  changePassword(currentPassword: string, newPassword: string): Observable<{ changed: boolean; otherSessionsRevoked: number }> {
+    return this.postWithCsrf<{ changed: boolean; otherSessionsRevoked: number }>('/api/settings/change-password', {
+      currentPassword,
+      newPassword
+    });
+  }
+
+  exportAccountData(): Observable<unknown> {
+    return this.http.get('/api/settings/export');
+  }
+
+  deleteAccount(password: string): Observable<{ deleted: boolean }> {
+    return this.postWithCsrf<{ deleted: boolean }>('/api/settings/delete-account', { password });
   }
 
   private postWithCsrf<T>(url: string, body: unknown): Observable<T> {

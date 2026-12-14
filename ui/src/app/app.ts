@@ -5,6 +5,7 @@ import { filter } from 'rxjs';
 import { FooterComponent } from './core/layout/footer/footer.component';
 import { HeaderComponent } from './core/layout/header/header.component';
 import { AuthService } from './core/services/auth.service';
+import { SessionStore } from './core/services/session.store';
 import { ThemeService } from './core/services/theme.service';
 import { LockScreenComponent } from './shared/components/lock-screen/lock-screen.component';
 
@@ -19,6 +20,7 @@ const AUTH_PATHS = new Set(['/login', '/register', '/forgot-password', '/reset-p
 export class AppComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
+  private readonly sessionStore = inject(SessionStore);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly isAuthRoute = signal(AUTH_PATHS.has(location.pathname.replace(/\/+$/, '')));
@@ -43,18 +45,21 @@ export class AppComponent implements OnInit {
 
   ngOnInit(): void {
     if (!this.isAuthRoute()) {
-      this.auth
-        .getSession()
+      this.sessionStore
+        .loadSession()
         .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
           next: session => {
+            if (!session) {
+              this.isLocked.set(false);
+              return;
+            }
             this.isLocked.set(!!session.isLocked);
             this.hasPasscode = !!session.hasPasscode;
             if (!session.isLocked && this.hasPasscode) {
               this.initIdleLock();
             }
-          },
-          error: () => this.isLocked.set(false)
+          }
         });
     }
   }
@@ -84,7 +89,7 @@ export class AppComponent implements OnInit {
   };
 
   private resetIdleTimer(): void {
-    this.clearIdleTimer();
+    this.cancelPendingTimer();
     if (this.lockTimeoutMs <= 0) return;
     this.idleTimerId = setTimeout(() => {
       this.auth
@@ -97,11 +102,15 @@ export class AppComponent implements OnInit {
     }, this.lockTimeoutMs);
   }
 
-  private clearIdleTimer(): void {
+  private cancelPendingTimer(): void {
     if (this.idleTimerId !== null) {
       clearTimeout(this.idleTimerId);
       this.idleTimerId = null;
     }
+  }
+
+  private clearIdleTimer(): void {
+    this.cancelPendingTimer();
     for (const evt of ['pointerdown', 'keydown', 'scroll']) {
       window.removeEventListener(evt, this.onUserActivity);
     }
@@ -109,6 +118,12 @@ export class AppComponent implements OnInit {
 
   onUnlocked(): void {
     this.isLocked.set(false);
+    const params = new URLSearchParams(window.location.search);
+    const returnUrl = params.get('returnUrl');
+    if (returnUrl && returnUrl.startsWith('/connect/authorize') && !returnUrl.startsWith('//')) {
+      window.location.href = returnUrl;
+      return;
+    }
     location.reload();
   }
 }

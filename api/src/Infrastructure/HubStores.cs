@@ -2,16 +2,21 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using LifeOS.Identity.Application;
 using LifeOS.Identity.Domain;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace LifeOS.Identity.Infrastructure;
 
-internal sealed class EfSessionStore(IdentityDatabase db) : ISessionStore
+internal sealed class EfSessionStore(IdentityDatabase db, IOptions<LifeOsOptions> options) : ISessionStore
 {
+    private DateTime SessionCutoffUtc => DateTime.UtcNow.AddHours(-Math.Max(1, options.Value.SessionHours));
     public async Task CreateSessionAsync(
         string sessionId, string userId, string device, string ipAddress, CancellationToken cancellationToken = default)
     {
@@ -36,24 +41,27 @@ internal sealed class EfSessionStore(IdentityDatabase db) : ISessionStore
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId, cancellationToken);
 
-        return row is null || row.RevokedUtc is not null
+        return row is null || row.RevokedUtc is not null || row.CreatedUtc < SessionCutoffUtc
             ? new SessionState(IsActive: false, IsLocked: false)
             : new SessionState(IsActive: true, IsLocked: row.IsLocked);
     }
 
     public async Task TouchSessionAsync(string sessionId, CancellationToken cancellationToken = default)
     {
+        var now = DateTime.UtcNow;
+        var staleThreshold = now.AddMinutes(-2);
         await db.UserSessions
-            .Where(s => s.Id == sessionId && s.RevokedUtc == null)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.LastActiveUtc, DateTime.UtcNow), cancellationToken);
+            .Where(s => s.Id == sessionId && s.RevokedUtc == null && s.LastActiveUtc < staleThreshold)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.LastActiveUtc, now), cancellationToken);
     }
 
     public async Task<IReadOnlyList<UserSessionInfo>> ListActiveSessionsAsync(
         string userId, string? currentSessionId, CancellationToken cancellationToken = default)
     {
+        var cutoff = SessionCutoffUtc;
         var rows = await db.UserSessions
             .AsNoTracking()
-            .Where(s => s.UserId == userId && s.RevokedUtc == null)
+            .Where(s => s.UserId == userId && s.RevokedUtc == null && s.CreatedUtc >= cutoff)
             .OrderByDescending(s => s.LastActiveUtc)
             .ToListAsync(cancellationToken);
 
@@ -266,12 +274,21 @@ internal sealed class EfFeedbackStore(IdentityDatabase db) : IFeedbackStore
         if (!string.IsNullOrWhiteSpace(status) && status != "All")
             query = query.Where(f => f.Status == status);
 
-        var items = await query.OrderByDescending(f => f.CreatedUtc).Take(100).ToListAsync(cancellationToken);
+        var items = await query.OrderByDescending(f => f.CreatedUtc).Take(500).ToListAsync(cancellationToken);
         var ids = items.Select(i => i.Id).ToList();
 
-        var votes = await db.FeedbackVotes.AsNoTracking()
+        var voteCounts = await db.FeedbackVotes.AsNoTracking()
             .Where(v => ids.Contains(v.FeedbackItemId))
-            .ToListAsync(cancellationToken);
+            .GroupBy(v => v.FeedbackItemId)
+            .Select(g => new { Id = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Id, x => x.Count, cancellationToken);
+        var userVotes = string.IsNullOrEmpty(currentUserId)
+            ? new HashSet<string>()
+            : (await db.FeedbackVotes.AsNoTracking()
+                .Where(v => ids.Contains(v.FeedbackItemId) && v.UserId == currentUserId)
+                .Select(v => v.FeedbackItemId)
+                .ToListAsync(cancellationToken))
+                .ToHashSet();
         var comments = await db.FeedbackComments.AsNoTracking()
             .Where(c => ids.Contains(c.FeedbackItemId))
             .GroupBy(c => c.FeedbackItemId)
@@ -286,9 +303,9 @@ internal sealed class EfFeedbackStore(IdentityDatabase db) : IFeedbackStore
             i.Description,
             i.Category,
             i.Status,
-            votes.Count(v => v.FeedbackItemId == i.Id),
+            voteCounts.GetValueOrDefault(i.Id, 0),
             comments.GetValueOrDefault(i.Id, 0),
-            currentUserId is not null && votes.Any(v => v.FeedbackItemId == i.Id && v.UserId == currentUserId),
+            userVotes.Contains(i.Id),
             i.CreatedUtc,
             i.TargetRelease)).ToList();
     }
@@ -383,38 +400,44 @@ internal sealed class EfFeedbackStore(IdentityDatabase db) : IFeedbackStore
     }
 }
 
+internal sealed class BackChannelOutboxSignal
+{
+    private readonly Channel<bool> _channel = Channel.CreateBounded<bool>(
+        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+
+    public ChannelReader<bool> Reader => _channel.Reader;
+    public void Notify() => _channel.Writer.TryWrite(true);
+}
+
 internal sealed class BackChannelNotifier(
     IdentityDatabase db,
     IAppCatalog catalog,
-    IHttpClientFactory httpClientFactory,
-    ILogger<BackChannelNotifier> logger) : IBackChannelNotifier
+    BackChannelOutboxSignal signal) : IBackChannelNotifier
 {
     public async Task NotifySessionRevokedAsync(
         string userId, IReadOnlyList<string> sessionIds, CancellationToken cancellationToken = default)
     {
         await PublishEventAsync("lifeos.session.revoked", "lifeos", new { userId, sessionIds }, cancellationToken);
 
-        var client = httpClientFactory.CreateClient("BackChannel");
         foreach (var app in catalog.GetAll().Where(a => !string.IsNullOrWhiteSpace(a.BackChannelLogoutUri)))
         {
-            try
+            db.OutboxEvents.Add(new OutboxEventEntity
             {
-                var payload = JsonSerializer.Serialize(new { sub = userId, sid = sessionIds });
-                using var req = new HttpRequestMessage(HttpMethod.Post, app.BackChannelLogoutUri);
-                req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-                if (!string.IsNullOrWhiteSpace(app.ClientSecret))
+                Id = $"evt-{Guid.NewGuid():N}",
+                EventType = "lifeos.session.revoked.dispatch",
+                AppId = app.Id,
+                PayloadJson = JsonSerializer.Serialize(new
                 {
-                    var sig = Convert.ToHexString(HMACSHA256.HashData(
-                        Encoding.UTF8.GetBytes(app.ClientSecret), Encoding.UTF8.GetBytes(payload)));
-                    req.Headers.Add("X-LifeOS-Signature", sig);
-                }
-                await client.SendAsync(req, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Back-channel logout notification to {AppId} failed.", app.Id);
-            }
+                    sub = userId,
+                    sid = sessionIds,
+                    eventId = Guid.NewGuid().ToString("N"),
+                    issuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                }),
+                CreatedUtc = DateTime.UtcNow
+            });
         }
+        await db.SaveChangesAsync(cancellationToken);
+        signal.Notify();
     }
 
     public async Task PublishEventAsync(
@@ -429,5 +452,98 @@ internal sealed class BackChannelNotifier(
             CreatedUtc = DateTime.UtcNow
         });
         await db.SaveChangesAsync(cancellationToken);
+    }
+}
+
+internal sealed class BackChannelOutboxWorker(
+    IServiceScopeFactory scopeFactory,
+    BackChannelOutboxSignal signal,
+    IHttpClientFactory httpClientFactory,
+    IOptions<LifeOsOptions> options,
+    ILogger<BackChannelOutboxWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await DrainAsync(stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Back-channel logout outbox drain failed.");
+            }
+
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            delayCts.CancelAfter(TimeSpan.FromSeconds(15));
+            try
+            {
+                await signal.Reader.ReadAsync(delayCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Either 15s poll elapsed or host is shutting down.
+            }
+        }
+    }
+
+    private async Task DrainAsync(CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        var catalog = scope.ServiceProvider.GetRequiredService<IAppCatalog>();
+
+        var cutoff = DateTime.UtcNow.AddHours(-24);
+        var pending = await db.OutboxEvents
+            .Where(e => e.EventType == "lifeos.session.revoked.dispatch" && e.DeliveredUtc == null && e.CreatedUtc >= cutoff)
+            .OrderBy(e => e.CreatedUtc)
+            .Take(20)
+            .ToListAsync(ct);
+
+        if (pending.Count == 0)
+            return;
+
+        var appsById = catalog.GetAll().ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+        var secretByApp = options.Value.Apps
+            .Where(a => !string.IsNullOrWhiteSpace(a.Id) && !string.IsNullOrWhiteSpace(a.ClientSecret))
+            .ToDictionary(a => a.Id, a => a.ClientSecret!, StringComparer.OrdinalIgnoreCase);
+        var client = httpClientFactory.CreateClient("BackChannel");
+
+        foreach (var evt in pending)
+        {
+            if (!appsById.TryGetValue(evt.AppId, out var app) || string.IsNullOrWhiteSpace(app.BackChannelLogoutUri))
+            {
+                evt.DeliveredUtc = DateTime.UtcNow;
+                continue;
+            }
+
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, app.BackChannelLogoutUri);
+                req.Content = new StringContent(evt.PayloadJson, Encoding.UTF8, new System.Net.Http.Headers.MediaTypeHeaderValue("application/json"));
+                var secret = !string.IsNullOrWhiteSpace(app.ClientSecret)
+                    ? app.ClientSecret
+                    : secretByApp.GetValueOrDefault(app.Id);
+                if (!string.IsNullOrWhiteSpace(secret))
+                {
+                    var sig = Convert.ToHexString(HMACSHA256.HashData(
+                        Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(evt.PayloadJson)));
+                    req.Headers.Add("X-LifeOS-Signature", sig);
+                }
+
+                using var res = await client.SendAsync(req, ct);
+                if (res.IsSuccessStatusCode)
+                    evt.DeliveredUtc = DateTime.UtcNow;
+                else
+                    logger.LogWarning("Back-channel logout to {AppId} returned HTTP {StatusCode}.", app.Id, (int)res.StatusCode);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Back-channel logout to {AppId} failed; will retry.", app.Id);
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
     }
 }

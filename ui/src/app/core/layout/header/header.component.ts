@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { portalOrigin } from '../../../../portal-origin';
 import { publicNavigation } from '../../../../public-pages';
 import { AuthService } from '../../services/auth.service';
+import { SessionStore } from '../../services/session.store';
 import { ThemeService } from '../../services/theme.service';
 
 @Component({
@@ -14,28 +15,17 @@ import { ThemeService } from '../../services/theme.service';
 })
 export class HeaderComponent implements OnInit {
   private readonly auth = inject(AuthService);
+  private readonly sessionStore = inject(SessionStore);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly theme = inject(ThemeService);
   readonly navigation = publicNavigation;
   readonly appsHref = portalOrigin ? `${portalOrigin}/apps` : null;
-  readonly signedIn = signal(false);
-  readonly isAdmin = signal(false);
+  readonly signedIn = this.sessionStore.signedIn;
+  readonly isAdmin = this.sessionStore.isAdmin;
 
   ngOnInit(): void {
-    this.auth
-      .getSession()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: session => {
-          this.signedIn.set(true);
-          this.isAdmin.set(!!session.roles?.includes('Admin'));
-        },
-        error: () => {
-          this.signedIn.set(false);
-          this.isAdmin.set(false);
-        }
-      });
+    this.sessionStore.loadSession().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
   }
 
   signOut(): void {
@@ -43,8 +33,14 @@ export class HeaderComponent implements OnInit {
       .logout()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: () => location.replace('/login'),
-        error: () => location.replace('/login')
+        next: () => {
+          this.sessionStore.clear();
+          location.replace('/login');
+        },
+        error: () => {
+          this.sessionStore.clear();
+          location.replace('/login');
+        }
       });
   }
 }

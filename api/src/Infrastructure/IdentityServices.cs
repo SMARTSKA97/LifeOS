@@ -34,7 +34,7 @@ public static class IdentityServices
         services.AddIdentity<ApplicationUser, IdentityRole>(options =>
         {
             options.User.AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
-            options.User.RequireUniqueEmail = false;
+            options.User.RequireUniqueEmail = true;
             options.Password.RequiredLength = AccountRules.MinPasswordLength;
             options.Password.RequireDigit = false;
             options.Password.RequireLowercase = false;
@@ -86,7 +86,9 @@ public static class IdentityServices
         services.AddScoped<IFeedbackStore, EfFeedbackStore>();
         services.AddScoped<IBlogStore, EfBlogStore>();
         services.AddScoped<IRoadmapStore, EfRoadmapStore>();
+        services.AddSingleton<BackChannelOutboxSignal>();
         services.AddScoped<IBackChannelNotifier, BackChannelNotifier>();
+        services.AddHostedService<BackChannelOutboxWorker>();
         services.AddScoped<PasswordSignIn>();
         services.AddScoped<InitiateRegistration>();
         services.AddScoped<CompleteRegistration>();

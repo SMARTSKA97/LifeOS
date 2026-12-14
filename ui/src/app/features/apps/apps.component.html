@@ -1,6 +1,6 @@
 <section class="wrap inner-page">
   <div class="page-head" appReveal>
-    <span class="eyebrow"><span class="dot"></span>LifeOS Hub</span>
+    <span class="eyebrow"><span class="dot"></span>LifeOS Workspace</span>
     <h1>My apps</h1>
     <p class="intro">
       Every life-improvement app connected to your LifeOS account—each independently deployed, opened with one sign-in.
@@ -12,23 +12,47 @@
   } @else if (error()) {
     <p class="form-error" role="alert">{{ error() }}</p>
   } @else {
+    <div class="flex flex-wrap items-center justify-between gap-3 mt-6 mb-2">
+      <div class="relative w-full max-w-md">
+        <input
+          #searchBox
+          type="search"
+          [value]="query()"
+          (input)="query.set($any($event.target).value)"
+          placeholder="Find an application… (Ctrl+K)"
+          aria-label="Find an application"
+          class="w-full px-4 py-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-sm">
+      </div>
+      <span class="text-xs text-[var(--muted)]">{{ filteredApps().length }} of {{ apps().length }} apps</span>
+    </div>
+
     <div class="pub-bento apps-bento">
-    @for (app of apps(); track app.id; let i = $index) {
-      <article class="pub-tile w3" appSpotlight [appReveal]="i * 70" [style.--tile]="toneColor(app.tone)">
+    @for (app of filteredApps(); track app.id; let i = $index) {
+      <article class="pub-tile w3" appSpotlight [appReveal]="i * 60" [style.--tile]="toneColor(app.tone)">
         <div class="card-top">
           <span class="feature-icon" [class]="app.tone"><i class="pi" [class]="app.icon" aria-hidden="true"></i></span>
-          <span
-            class="status"
-            [class.is-available]="app.status === 'Available' || app.status === 'Live'"
-            [class.is-soon]="app.status === 'Coming Soon'">
-            {{ app.status }}
-          </span>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              (click)="togglePin(app.id)"
+              [attr.aria-label]="isPinned(app.id) ? 'Unpin ' + app.displayName : 'Pin ' + app.displayName"
+              [attr.title]="isPinned(app.id) ? 'Pinned' : 'Pin to top'"
+              class="p-1.5 rounded-lg border border-[var(--line)] bg-transparent text-[var(--muted)] hover:text-[var(--text)] cursor-pointer">
+              <i class="pi text-xs" [class]="isPinned(app.id) ? 'pi-bookmark-fill text-[var(--accent)]' : 'pi-bookmark'" aria-hidden="true"></i>
+            </button>
+            <span
+              class="status"
+              [class.is-available]="app.status === 'Available' || app.status === 'Live'"
+              [class.is-soon]="app.status === 'Coming Soon'">
+              {{ app.status }}
+            </span>
+          </div>
         </div>
         <h2>{{ app.displayName }}</h2>
         <p>{{ app.description }}</p>
         <div class="tile-footer flex flex-wrap items-center gap-3">
-          @if (!isInternalRoute(app.launchUrl)) {
-            <a class="button button-primary" [href]="app.launchUrl">
+          @if (!isInternalRoute(app.launchUrl) && app.status !== 'Maintenance') {
+            <a class="button button-primary" [href]="app.launchUrl" (click)="markLaunched(app.id)">
               Open {{ app.displayName }} <i class="pi pi-arrow-up-right" aria-hidden="true"></i>
             </a>
             @if (app.settingsRoute) {
@@ -40,13 +64,17 @@
             <a class="text-link" [routerLink]="app.settingsRoute">
               Configure {{ app.displayName }} <i class="pi pi-cog" aria-hidden="true"></i>
             </a>
-          } @else {
-            <a class="text-link" [routerLink]="app.launchUrl">
-              Open {{ app.displayName }} <i class="pi pi-arrow-right" aria-hidden="true"></i>
+          } @else if (isInternalRoute(app.launchUrl)) {
+            <a class="text-link" [routerLink]="app.launchUrl" (click)="markLaunched(app.id)">
+              View details <i class="pi pi-arrow-right" aria-hidden="true"></i>
             </a>
+          } @else {
+            <span class="text-xs text-[var(--muted)]">{{ app.status }}</span>
           }
         </div>
       </article>
+    } @empty {
+      <p class="text-sm text-[var(--muted)] mt-4">No applications match "{{ query() }}".</p>
     }
     </div>
   }

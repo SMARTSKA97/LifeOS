@@ -103,7 +103,10 @@ public sealed class LocalIdentitySetup(
             foreach (var cfg in settings.Apps.Where(a => a.LaunchUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)))
             {
                 var existing = await database.OnboardedApps.FirstOrDefaultAsync(x => x.Id == cfg.Id, cancellationToken);
-                if (existing is not null && !existing.LaunchUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                if (existing is not null &&
+                    (!existing.LaunchUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ||
+                     (string.Equals(cfg.Status, "Available", StringComparison.OrdinalIgnoreCase) &&
+                      !string.Equals(existing.Status, "Available", StringComparison.OrdinalIgnoreCase))))
                 {
                     existing.Status = cfg.Status;
                     existing.LaunchUrl = cfg.LaunchUrl;
@@ -128,6 +131,12 @@ public sealed class LocalIdentitySetup(
 
         foreach (var app in appCatalog.GetAllIncludingDisabled())
         {
+            if (!app.IsEnabled)
+            {
+                await EfAppCatalog.DeleteOpenIddictClientAsync(applications, app.ClientId, cancellationToken);
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(app.ClientId) || app.RedirectUris.Count == 0)
                 continue;
 

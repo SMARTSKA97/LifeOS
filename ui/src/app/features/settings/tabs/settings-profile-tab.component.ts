@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, OnInit, 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { AuthService, type OnboardedApp, type SessionUser } from '../../../core/services/auth.service';
+import { ThemeService } from '../../../core/services/theme.service';
 import { DatePickerComponent } from '../../../shared/date-picker/date-picker.component';
 import { SpotlightDirective } from '../../../shared/directives/reveal.directive';
 
@@ -68,7 +69,11 @@ import { SpotlightDirective } from '../../../shared/directives/reveal.directive'
           </label>
           <label>
             Time Zone
-            <input formControlName="timeZone" placeholder="e.g. Asia/Kolkata">
+            <select formControlName="timeZone">
+              @for (tz of timeZones; track tz) {
+                <option [value]="tz">{{ tz }}</option>
+              }
+            </select>
           </label>
           <label>
             Auto-Lock Timeout (minutes)
@@ -83,7 +88,17 @@ import { SpotlightDirective } from '../../../shared/directives/reveal.directive'
 export class SettingsProfileTabComponent implements OnInit {
   private readonly fb = inject(FormBuilder);
   private readonly auth = inject(AuthService);
+  private readonly theme = inject(ThemeService);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly timeZones: string[] = (() => {
+    try {
+      const supported = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone');
+      if (supported && supported.length > 0) return ['UTC', ...supported.filter(z => z !== 'UTC')];
+    } catch {
+    }
+    return ['UTC', 'Asia/Kolkata', 'America/New_York', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney'];
+  })();
 
   readonly user = input.required<SessionUser>();
   readonly apps = input<OnboardedApp[]>([]);
@@ -145,7 +160,10 @@ export class SettingsProfileTabComponent implements OnInit {
       defaultApp: raw.defaultApp || null,
       lockTimeoutMinutes: Number(raw.lockTimeoutMinutes)
     }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: () => this.notice.emit('Global preferences saved.'),
+      next: () => {
+        this.theme.setPreference(raw.theme);
+        this.notice.emit('Global preferences saved.');
+      },
       error: (err: HttpErrorResponse) => this.error.emit(err.error?.error || 'Could not save preferences.')
     });
   }

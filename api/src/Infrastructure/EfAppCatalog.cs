@@ -84,25 +84,33 @@ public sealed class EfAppCatalog(
         if (displayName.Length is < 2 or > 120)
             return Result<OnboardedAppDefinition>.Failure("App.InvalidName", "Display name must be between 2 and 120 characters.");
 
+        var launchUrl = string.IsNullOrWhiteSpace(request.LaunchUrl) ? "/" : request.LaunchUrl.Trim();
+        if (!IsSafeAppUrl(launchUrl, allowRelative: true))
+            return Result<OnboardedAppDefinition>.Failure("App.UnsafeUrl", "Launch URL must be a relative route or a safe HTTPS (or localhost HTTP) URL.");
+
+        var backChannelUri = string.IsNullOrWhiteSpace(request.BackChannelLogoutUri) ? null : request.BackChannelLogoutUri.Trim();
+        if (backChannelUri is not null && !IsSafeAppUrl(backChannelUri, allowRelative: false))
+            return Result<OnboardedAppDefinition>.Failure("App.UnsafeUrl", "Back-channel logout URI must be a safe HTTPS (or localhost HTTP) URL.");
+
+        var rawRedirects = (request.RedirectUris ?? []).Select(u => u.Trim()).Where(u => u.Length > 0).ToList();
+        if (rawRedirects.Any(u => !IsSafeAppUrl(u, allowRelative: false)))
+            return Result<OnboardedAppDefinition>.Failure("App.UnsafeUrl", "All redirect URIs must be safe HTTPS (or localhost HTTP) URLs.");
+
+        var rawPostLogouts = (request.PostLogoutRedirectUris ?? []).Select(u => u.Trim()).Where(u => u.Length > 0).ToList();
+        if (rawPostLogouts.Any(u => !IsSafeAppUrl(u, allowRelative: false)))
+            return Result<OnboardedAppDefinition>.Failure("App.UnsafeUrl", "All post-logout redirect URIs must be safe HTTPS (or localhost HTTP) URLs.");
+
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         var existing = await db.OnboardedApps.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
         var now = DateTime.UtcNow;
 
-        var redirectUris = (request.RedirectUris ?? [])
-            .Select(u => u.Trim())
-            .Where(u => Uri.TryCreate(u, UriKind.Absolute, out _))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var postLogoutUris = (request.PostLogoutRedirectUris ?? [])
-            .Select(u => u.Trim())
-            .Where(u => Uri.TryCreate(u, UriKind.Absolute, out _))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var redirectUris = rawRedirects.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var postLogoutUris = rawPostLogouts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         var configKeys = request.ConfigKeys ?? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
+        string? previousClientId = null;
         if (existing is null)
         {
             existing = new OnboardedAppEntity
@@ -130,6 +138,7 @@ public sealed class EfAppCatalog(
         }
         else
         {
+            previousClientId = existing.ClientId;
             existing.ClientId = clientId;
             existing.DisplayName = displayName;
             existing.Description = request.Description?.Trim() ?? string.Empty;
@@ -151,14 +160,28 @@ public sealed class EfAppCatalog(
         await db.SaveChangesAsync(cancellationToken);
         var def = ToDefinition(existing);
 
+        var appManager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+        if (!string.IsNullOrWhiteSpace(previousClientId) &&
+            !string.Equals(previousClientId, def.ClientId, StringComparison.OrdinalIgnoreCase))
+        {
+            await DeleteOpenIddictClientAsync(appManager, previousClientId, cancellationToken);
+        }
+
         var secret = !string.IsNullOrWhiteSpace(request.ClientSecret)
             ? request.ClientSecret.Trim()
             : options.Value.Apps.FirstOrDefault(a => string.Equals(a.ClientId, clientId, StringComparison.OrdinalIgnoreCase))?.ClientSecret;
 
-        if (!string.IsNullOrWhiteSpace(secret) && def.RedirectUris.Count > 0)
+        if (!def.IsEnabled)
         {
-            var appManager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            await DeleteOpenIddictClientAsync(appManager, def.ClientId, cancellationToken);
+        }
+        else if (!string.IsNullOrWhiteSpace(secret) && def.RedirectUris.Count > 0)
+        {
             await SyncOpenIddictClientAsync(appManager, def, secret, options.Value.AllowedScopes, cancellationToken);
+        }
+        else if (def.RedirectUris.Count > 0)
+        {
+            await UpdateOpenIddictClientMetadataAsync(appManager, def, options.Value.AllowedScopes, cancellationToken);
         }
 
         InvalidateCache();
@@ -169,10 +192,86 @@ public sealed class EfAppCatalog(
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
-        var deleted = await db.OnboardedApps.Where(a => a.Id == id).ExecuteDeleteAsync(cancellationToken);
-        if (deleted > 0)
-            InvalidateCache();
-        return deleted > 0;
+        var existing = await db.OnboardedApps.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+        if (existing is null) return false;
+
+        var clientId = existing.ClientId;
+        db.OnboardedApps.Remove(existing);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var appManager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+        await DeleteOpenIddictClientAsync(appManager, clientId, cancellationToken);
+        InvalidateCache();
+        return true;
+    }
+
+    public static bool IsSafeAppUrl(string? url, bool allowRelative)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        var trimmed = url.Trim();
+        if (allowRelative && trimmed.StartsWith('/') && !trimmed.StartsWith("//") && !trimmed.Contains('\\'))
+            return !trimmed.Any(char.IsControl);
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return false;
+
+        var isHttps = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        var isLocalHttp = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback;
+        if (!isHttps && !isLocalHttp)
+            return false;
+
+        if (System.Net.IPAddress.TryParse(uri.Host, out var ip) && !System.Net.IPAddress.IsLoopback(ip))
+        {
+            var bytes = ip.GetAddressBytes();
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                (bytes[0] == 10 || bytes[0] == 0 || (bytes[0] == 169 && bytes[1] == 254) ||
+                 (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                 (bytes[0] == 192 && bytes[1] == 168)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static async Task DeleteOpenIddictClientAsync(
+        IOpenIddictApplicationManager applications,
+        string clientId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(clientId)) return;
+        var existing = await applications.FindByClientIdAsync(clientId, cancellationToken);
+        if (existing is not null)
+            await applications.DeleteAsync(existing, cancellationToken);
+    }
+
+    internal static async Task UpdateOpenIddictClientMetadataAsync(
+        IOpenIddictApplicationManager applications,
+        OnboardedAppDefinition app,
+        IEnumerable<string> allowedScopes,
+        CancellationToken cancellationToken)
+    {
+        var existing = await applications.FindByClientIdAsync(app.ClientId, cancellationToken);
+        if (existing is null) return;
+
+        var descriptor = new OpenIddictApplicationDescriptor();
+        await applications.PopulateAsync(descriptor, existing, cancellationToken);
+        descriptor.DisplayName = app.DisplayName;
+        descriptor.RedirectUris.Clear();
+        foreach (var uri in app.RedirectUris)
+            descriptor.RedirectUris.Add(new Uri(uri, UriKind.Absolute));
+        descriptor.PostLogoutRedirectUris.Clear();
+        foreach (var postLogout in app.PostLogoutRedirectUris)
+            descriptor.PostLogoutRedirectUris.Add(new Uri(postLogout, UriKind.Absolute));
+        foreach (var scope in allowedScopes)
+        {
+            if (!string.Equals(scope, Scopes.OpenId, StringComparison.OrdinalIgnoreCase))
+                descriptor.Permissions.Add(Permissions.Prefixes.Scope + scope);
+        }
+        await applications.UpdateAsync(existing, descriptor, cancellationToken);
     }
 
     internal static async Task SyncOpenIddictClientAsync(

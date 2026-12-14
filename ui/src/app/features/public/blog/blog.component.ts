@@ -62,6 +62,7 @@ export class BlogComponent implements OnInit {
   }
 
   loadList(search?: string): void {
+    this.page.set(1);
     this.loading.set(true);
     this.auth
       .getPublishedBlogs(search, this.selectedTag())
@@ -77,6 +78,7 @@ export class BlogComponent implements OnInit {
 
   filterTag(tag: string): void {
     this.selectedTag.set(tag);
+    this.page.set(1);
     this.loadList();
   }
 

@@ -11,6 +11,7 @@ using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
@@ -87,7 +88,7 @@ internal static class IdentityWeb
             }
             else if (environment.IsDevelopment())
             {
-                options.AddEphemeralEncryptionKey().AddEphemeralSigningKey();
+                options.AddDevelopmentEncryptionCertificate().AddDevelopmentSigningCertificate();
             }
             else
             {
@@ -118,9 +119,15 @@ internal static class IdentityWeb
     {
         app.Use(async (context, next) =>
         {
-            context.Response.Headers.CacheControl = "no-store";
+            var path = context.Request.Path.Value ?? string.Empty;
+            var isImmutableAsset = path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ||
+                                   path.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ||
+                                   path.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase);
+            context.Response.Headers.CacheControl = isImmutableAsset
+                ? "public, max-age=31536000, immutable"
+                : "no-store";
             context.Response.Headers.ContentSecurityPolicy =
-                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'";
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'";
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
             context.Response.Headers["X-Frame-Options"] = "DENY";
@@ -142,6 +149,41 @@ internal static class IdentityWeb
         }
 
         app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+        app.MapGet("/health/ready", async (IdentityDatabase db, IServiceProvider sp, CancellationToken ct) =>
+        {
+            var dbOk = await db.Database.CanConnectAsync(ct);
+            var redis = sp.GetService<StackExchange.Redis.IConnectionMultiplexer>();
+            var redisStatus = redis is null ? "disabled" : (redis.IsConnected ? "ok" : "degraded");
+            return dbOk
+                ? Results.Ok(new { status = "ready", database = "ok", redis = redisStatus })
+                : Results.Json(new { status = "unready", database = "down", redis = redisStatus }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        });
+        app.MapGet("/api/blog/rss", async (ManageBlog blog, IOptions<LifeOsOptions> options, CancellationToken ct) =>
+        {
+            var posts = await blog.GetPublishedAsync(null, null, ct);
+            var baseUrl = string.IsNullOrWhiteSpace(options.Value.PortalUrl)
+                ? options.Value.IssuerUri.TrimEnd('/')
+                : options.Value.PortalUrl.TrimEnd('/');
+            var sb = new StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+            sb.AppendLine("<rss version=\"2.0\"><channel>");
+            sb.AppendLine("<title>LifeOS Blog &amp; Changelog</title>");
+            sb.AppendLine($"<link>{System.Security.SecurityElement.Escape(baseUrl + "/blog")}</link>");
+            sb.AppendLine("<description>Product updates, architecture deep dives, and release notes across LifeOS.</description>");
+            foreach (var post in posts.Take(30))
+            {
+                var link = $"{baseUrl}/blog/{Uri.EscapeDataString(post.Slug)}";
+                sb.AppendLine("<item>");
+                sb.AppendLine($"<title>{System.Security.SecurityElement.Escape(post.Title)}</title>");
+                sb.AppendLine($"<link>{System.Security.SecurityElement.Escape(link)}</link>");
+                sb.AppendLine($"<guid>{System.Security.SecurityElement.Escape(link)}</guid>");
+                sb.AppendLine($"<description>{System.Security.SecurityElement.Escape(post.Excerpt)}</description>");
+                sb.AppendLine($"<pubDate>{(post.PublishedAt ?? post.UpdatedUtc):R}</pubDate>");
+                sb.AppendLine("</item>");
+            }
+            sb.AppendLine("</channel></rss>");
+            return Results.Content(sb.ToString(), "application/rss+xml; charset=utf-8");
+        });
         app.MapGet("/", ShowAccountPage);
         app.MapGet("/features", ShowAccountPage);
         app.MapGet("/security", ShowAccountPage);
@@ -207,16 +249,20 @@ internal static class IdentityWeb
             if (user is null) return Results.Unauthorized();
 
             var sid = context.Request.Cookies[SessionCookieName];
-            var state = !string.IsNullOrEmpty(sid)
-                ? await sessions.GetSessionStateAsync(sid, userId, ct)
-                : new SessionState(true, false);
+            if (string.IsNullOrEmpty(sid))
+            {
+                await context.SignOutAsync(IdentityConstants.ApplicationScheme);
+                return Results.Unauthorized();
+            }
 
-            if (!string.IsNullOrEmpty(sid) && !state.IsActive)
+            var state = await sessions.GetSessionStateAsync(sid, userId, ct);
+            if (!state.IsActive)
             {
                 await context.SignOutAsync(IdentityConstants.ApplicationScheme);
                 context.Response.Cookies.Delete(SessionCookieName);
                 return Results.Unauthorized();
             }
+            await sessions.TouchSessionAsync(sid, ct);
 
             var hasPasscode = await passcodes.HasPasscodeAsync(userId, ct);
             var roles = await users.GetRolesAsync(user);
@@ -497,12 +543,136 @@ internal static class IdentityWeb
                 : Results.BadRequest(new { error = string.Join(" ", updated.Errors.Select(e => e.Description)) });
         });
 
+        app.MapPost("/api/settings/change-password", async (
+            HttpContext context,
+            ChangePasswordPayload payload,
+            IAntiforgery antiforgery,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            IBackChannelNotifier backChannel,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var currentPassword = payload.CurrentPassword ?? string.Empty;
+            var newPassword = payload.NewPassword ?? string.Empty;
+            if (newPassword.Length < AccountRules.MinPasswordLength)
+                return Results.BadRequest(new { error = $"New password must be at least {AccountRules.MinPasswordLength} characters." });
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null) return Results.Unauthorized();
+
+            var result = await users.ChangePasswordAsync(user, currentPassword, newPassword);
+            if (!result.Succeeded)
+                return Results.BadRequest(new { error = string.Join(" ", result.Errors.Select(e => e.Description)) });
+
+            var sid = context.Request.Cookies[SessionCookieName];
+            var revokedIds = await store.RevokeOtherSessionsAsync(userId, sid, ct);
+            if (revokedIds.Count > 0)
+                await backChannel.NotifySessionRevokedAsync(userId, revokedIds, ct);
+
+            return Results.Ok(new { changed = true, otherSessionsRevoked = revokedIds.Count });
+        });
+
+        app.MapGet("/api/settings/export", async (
+            HttpContext context,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            IUserPreferencesStore prefsStore,
+            CancellationToken ct) =>
+        {
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null) return Results.Unauthorized();
+
+            var prefs = await prefsStore.GetAsync(userId, ct);
+            var activeSessions = await store.ListActiveSessionsAsync(userId, context.Request.Cookies[SessionCookieName], ct);
+            var export = new
+            {
+                exportedAtUtc = DateTime.UtcNow,
+                account = new
+                {
+                    id = user.Id,
+                    userName = user.UserName,
+                    name = user.Name,
+                    email = user.Email,
+                    emailConfirmed = user.EmailConfirmed,
+                    dateOfBirth = user.DateOfBirth?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    twoFactorEnabled = user.TwoFactorEnabled
+                },
+                preferences = prefs,
+                sessions = activeSessions
+            };
+            return Results.Ok(export);
+        });
+
+        app.MapPost("/api/settings/delete-account", async (
+            HttpContext context,
+            DeleteAccountPayload payload,
+            IAntiforgery antiforgery,
+            UserManager<ApplicationUser> users,
+            ISessionStore store,
+            IBackChannelNotifier backChannel,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null) return Results.Unauthorized();
+
+            if (!await users.CheckPasswordAsync(user, payload.Password ?? string.Empty))
+                return Results.BadRequest(new { error = "Incorrect password." });
+
+            if (await users.IsInRoleAsync(user, "Admin"))
+            {
+                var admins = await users.GetUsersInRoleAsync("Admin");
+                if (admins.Count <= 1)
+                    return Results.BadRequest(new { error = "Promote another Admin before deleting the last Admin account." });
+            }
+
+            var active = await store.ListActiveSessionsAsync(userId, null, ct);
+            var allIds = active.Select(s => s.SessionId).ToList();
+            foreach (var sid in allIds)
+                await store.RevokeSessionAsync(userId, sid, ct);
+            if (allIds.Count > 0)
+                await backChannel.NotifySessionRevokedAsync(userId, allIds, ct);
+
+            var deleted = await users.DeleteAsync(user);
+            if (!deleted.Succeeded)
+                return Results.BadRequest(new { error = string.Join(" ", deleted.Errors.Select(e => e.Description)) });
+
+            await context.SignOutAsync(IdentityConstants.ApplicationScheme);
+            context.Response.Cookies.Delete(SessionCookieName);
+            return Results.Ok(new { deleted = true });
+        });
+
         // ── Uniform Multi-App Feedback Hub ─────────────────────────────────────────────
         var feedbackApi = app.MapGroup("/api/feedback");
-        feedbackApi.MapGet("/", async (HttpContext context, string? appId, string? status, ManageFeedback feedback, CancellationToken ct) =>
+        feedbackApi.MapGet("/", async (HttpContext context, string? appId, string? status, ManageFeedback feedback, IdentityDatabase db, CancellationToken ct) =>
         {
             var userId = await GetAuthenticatedUserIdAsync(context);
-            return Results.Ok(new { items = await feedback.ListAsync(appId, status, userId, ct) });
+            var items = await feedback.ListAsync(appId, status, userId, ct);
+            var ids = items.Select(i => i.Id).ToList();
+            var ownIds = string.IsNullOrEmpty(userId) || ids.Count == 0
+                ? []
+                : await db.FeedbackItems.AsNoTracking()
+                    .Where(f => ids.Contains(f.Id) && f.UserId == userId)
+                    .Select(f => f.Id)
+                    .ToListAsync(ct);
+            return Results.Ok(new { items, ownIds });
         });
 
         feedbackApi.MapPost("/", async (
@@ -527,7 +697,7 @@ internal static class IdentityWeb
             return result.IsSuccess
                 ? Results.Created($"/api/feedback/{result.Value!.Id}", result.Value)
                 : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
-        });
+        }).RequireRateLimiting("otp");
 
         feedbackApi.MapPost("/ingest", async (
             HttpContext context,
@@ -597,6 +767,30 @@ internal static class IdentityWeb
             return result.IsSuccess
                 ? Results.Ok(result.Value)
                 : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
+        });
+
+        feedbackApi.MapDelete("/{id}", async (
+            HttpContext context,
+            string id,
+            IAntiforgery antiforgery,
+            UserManager<ApplicationUser> users,
+            IdentityDatabase db,
+            ISessionStore store,
+            CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context))
+                return Results.BadRequest(new { error = "Invalid antiforgery token." });
+
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
+            if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+
+            var user = await users.FindByIdAsync(userId);
+            var isAdmin = user is not null && await users.IsInRoleAsync(user, "Admin");
+            var deleted = await db.FeedbackItems
+                .Where(f => f.Id == id && (isAdmin || (f.UserId == userId && f.Status == "Open")))
+                .ExecuteDeleteAsync(ct);
+            return deleted > 0 ? Results.NoContent() : Results.NotFound();
         });
 
         feedbackApi.MapPatch("/{id}/status", async (
@@ -784,7 +978,10 @@ internal static class IdentityWeb
             IAntiforgery antiforgery,
             UserManager<ApplicationUser> users,
             RoleManager<IdentityRole> roles,
-            IOptions<LifeOsOptions> options) =>
+            ISessionStore store,
+            IOptions<LifeOsOptions> options,
+            ILoggerFactory loggerFactory,
+            CancellationToken ct) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context))
                 return Results.BadRequest(new { error = "Invalid antiforgery token." });
@@ -793,8 +990,9 @@ internal static class IdentityWeb
             if (string.IsNullOrWhiteSpace(expected))
                 return Results.NotFound();
 
-            var userId = await GetAuthenticatedUserIdAsync(context);
+            var (userId, locked) = await GetUnlockedUserAsync(context, store, ct);
             if (userId is null) return Results.Unauthorized();
+            if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
 
             var admins = await users.GetUsersInRoleAsync("Admin");
             if (admins.Count > 0)
@@ -809,9 +1007,15 @@ internal static class IdentityWeb
             var user = await users.FindByIdAsync(userId);
             if (user is null) return Results.Unauthorized();
 
-            await users.AddToRoleAsync(user, "Admin");
+            var addResult = await users.AddToRoleAsync(user, "Admin");
+            if (!addResult.Succeeded)
+                return Results.BadRequest(new { error = string.Join(" ", addResult.Errors.Select(e => e.Description)) });
+
+            loggerFactory.CreateLogger("LifeOS.AdminAudit")
+                .LogWarning("Initial Admin bootstrapped: userId={UserId} userName={UserName}", user.Id, user.UserName);
+
             return Results.Ok(new { message = "Admin role granted.", roles = await users.GetRolesAsync(user) });
-        });
+        }).RequireRateLimiting("otp");
 
         adminApi.MapPost("/promote", async (
             HttpContext context,
@@ -1005,7 +1209,7 @@ internal static class IdentityWeb
             return result.IsSuccess
                 ? Results.Ok(new { items = result.Value })
                 : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
-        });
+        }).RequireRateLimiting("login");
 
         settingsApi.MapPut("/{appId}", async (
             HttpContext context,
@@ -1052,10 +1256,13 @@ internal static class IdentityWeb
             string appId,
             string subject,
             IOpenIddictApplicationManager applications,
+            IAppCatalog catalog,
+            UserManager<ApplicationUser> users,
             ManageAppConfig manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
-            var clientId = context.Request.Headers["X-Client-Id"].ToString();
+            var clientId = context.Request.Headers["X-Client-Id"].ToString().Trim();
             var clientSecret = context.Request.Headers["X-Client-Secret"].ToString();
             if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
                 return Results.Unauthorized();
@@ -1064,27 +1271,59 @@ internal static class IdentityWeb
             if (client is null || !await applications.ValidateClientSecretAsync(client, clientSecret, ct))
                 return Results.Unauthorized();
 
+            if (!LifeOS.Identity.Presentation.VaultAccessPolicy.IsAuthorized(catalog, appId, clientId))
+                return Results.Json(new { error = "Client is not authorized for this application vault." }, statusCode: StatusCodes.Status403Forbidden);
+
+            var user = await users.FindByIdAsync(subject);
+            if (user is null || await users.IsLockedOutAsync(user))
+                return Results.NotFound(new { error = "Target user is unavailable." });
+
             var result = await manager.GetForAppBackendAsync(subject, appId, ct);
+            if (result.IsSuccess)
+            {
+                loggerFactory.CreateLogger("LifeOS.VaultAudit")
+                    .LogInformation("Vault read: client={ClientId} app={AppId} subject={Subject} keys={KeyCount}",
+                        clientId, appId, subject, result.Value?.Count ?? 0);
+            }
             return result.IsSuccess
                 ? Results.Ok(new { items = result.Value })
                 : Results.BadRequest(new { code = result.Error!.Code, error = result.Error.Message });
-        });
+        }).RequireRateLimiting("login");
 
-        app.MapGet("/connect/userinfo", async (HttpContext context, UserManager<ApplicationUser> users) =>
+        app.MapGet("/connect/userinfo", async (HttpContext context, UserManager<ApplicationUser> users, ISessionStore sessions, CancellationToken ct) =>
         {
-            var userId = await GetAuthenticatedUserIdAsync(context);
+            string? userId = null;
+            IReadOnlyCollection<string> grantedScopes = ["openid", "profile", "email"];
+
+            var tokenAuth = await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            if (tokenAuth.Succeeded && tokenAuth.Principal is not null)
+            {
+                userId = tokenAuth.Principal.FindFirstValue(Claims.Subject) ?? tokenAuth.Principal.FindFirstValue(ClaimTypes.NameIdentifier);
+                grantedScopes = tokenAuth.Principal.GetScopes().ToArray();
+            }
+            else
+            {
+                var (activeUserId, locked) = await GetUnlockedUserAsync(context, sessions, ct);
+                if (locked) return Results.StatusCode(StatusCodes.Status423Locked);
+                userId = activeUserId;
+            }
+
             if (userId is null) return Results.Unauthorized();
 
             var user = await users.FindByIdAsync(userId);
-            return user is null
-                ? Results.Unauthorized()
-                : Results.Ok(new
-                {
-                    sub = user.Id,
-                    preferred_username = user.UserName,
-                    name = user.Name,
-                    email = user.Email
-                });
+            if (user is null) return Results.Unauthorized();
+
+            var claims = new Dictionary<string, object?> { ["sub"] = user.Id };
+            if (grantedScopes.Contains(Scopes.Profile, StringComparer.Ordinal))
+            {
+                claims["preferred_username"] = user.UserName;
+                claims["name"] = user.Name;
+            }
+            if (grantedScopes.Contains(Scopes.Email, StringComparer.Ordinal))
+            {
+                claims["email"] = user.Email;
+            }
+            return Results.Ok(claims);
         });
 
         app.MapMethods(LogoutPath, [HttpMethods.Get, HttpMethods.Post], async (
@@ -1109,7 +1348,10 @@ internal static class IdentityWeb
         HttpContext context,
         IAntiforgery antiforgery,
         PasswordSignIn signIn,
+        UserManager<ApplicationUser> users,
         ISessionStore sessions,
+        IUserPreferencesStore prefsStore,
+        IAppCatalog catalog,
         IOptions<LifeOsOptions> options,
         CancellationToken cancellationToken)
     {
@@ -1117,14 +1359,17 @@ internal static class IdentityWeb
             return Results.BadRequest(new { error = "The sign-in form expired. Open LifeOS again." });
 
         var form = await context.Request.ReadFormAsync(cancellationToken);
-        var status = await signIn.ExecuteWithStatusAsync(form["username"].ToString(), form["password"].ToString(), cancellationToken);
+        var identifier = form["username"].ToString().Trim();
+        var status = await signIn.ExecuteWithStatusAsync(identifier, form["password"].ToString(), cancellationToken);
         if (status == SignInStatus.RequiresTwoFactor)
             return Results.Ok(new { requiresTwoFactor = true });
         if (status != SignInStatus.Succeeded)
             return Results.Unauthorized();
 
-        await RecordBrowserSessionAsync(context, sessions, options.Value, cancellationToken);
-        return Results.Ok(new { returnUrl = ResolveReturnUrl(form["returnUrl"], options.Value.PortalUrl) });
+        var signedInUser = await users.FindByNameAsync(identifier) ?? await users.FindByEmailAsync(identifier);
+        await RecordBrowserSessionAsync(context, signedInUser?.Id, sessions, options.Value, cancellationToken);
+        var resolved = await ResolveReturnUrlForUserAsync(context, form["returnUrl"], options.Value.PortalUrl, prefsStore, catalog, signedInUser?.Id, cancellationToken);
+        return Results.Ok(new { returnUrl = resolved });
     }
 
     private static async Task<IResult> SignInTwoFactorAsync(
@@ -1132,25 +1377,67 @@ internal static class IdentityWeb
         TwoFactorLoginPayload payload,
         IAntiforgery antiforgery,
         ITwoFactorStore twoFactor,
+        SignInManager<ApplicationUser> signInManager,
         ISessionStore sessions,
+        IUserPreferencesStore prefsStore,
+        IAppCatalog catalog,
         IOptions<LifeOsOptions> options,
         CancellationToken cancellationToken)
     {
         if (!await antiforgery.IsRequestValidAsync(context))
             return Results.BadRequest(new { error = "The sign-in form expired. Open LifeOS again." });
 
+        var twoFactorUser = await signInManager.GetTwoFactorAuthenticationUserAsync();
         var ok = await twoFactor.VerifyTwoFactorSignInAsync(payload.Code?.Trim() ?? string.Empty, payload.IsRecoveryCode, cancellationToken);
         if (!ok)
             return Results.Unauthorized();
 
-        await RecordBrowserSessionAsync(context, sessions, options.Value, cancellationToken);
-        return Results.Ok(new { returnUrl = ResolveReturnUrl(payload.ReturnUrl, options.Value.PortalUrl) });
+        await RecordBrowserSessionAsync(context, twoFactorUser?.Id, sessions, options.Value, cancellationToken);
+        var resolved = await ResolveReturnUrlForUserAsync(context, payload.ReturnUrl, options.Value.PortalUrl, prefsStore, catalog, twoFactorUser?.Id, cancellationToken);
+        return Results.Ok(new { returnUrl = resolved });
+    }
+
+    private static async Task<string> ResolveReturnUrlForUserAsync(
+        HttpContext context,
+        string? returnUrl,
+        string? portalUrl,
+        IUserPreferencesStore prefsStore,
+        IAppCatalog catalog,
+        string? explicitUserId,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(returnUrl))
+            return ResolveReturnUrl(returnUrl, portalUrl);
+
+        var userId = explicitUserId ?? await GetAuthenticatedUserIdAsync(context);
+        if (userId is not null)
+        {
+            try
+            {
+                var prefs = await prefsStore.GetAsync(userId, ct);
+                if (!string.IsNullOrWhiteSpace(prefs.DefaultApp))
+                {
+                    var appDef = catalog.GetAll().FirstOrDefault(a =>
+                        string.Equals(a.Id, prefs.DefaultApp, StringComparison.OrdinalIgnoreCase) &&
+                        a.IsEnabled &&
+                        string.Equals(a.Status, "Available", StringComparison.OrdinalIgnoreCase));
+                    if (appDef is not null && !string.IsNullOrWhiteSpace(appDef.LaunchUrl))
+                        return appDef.LaunchUrl;
+                }
+            }
+            catch
+            {
+                // Fall back to default portal URL if preferences cannot be read (e.g., pending DB migration).
+            }
+        }
+
+        return ResolveReturnUrl(returnUrl, portalUrl);
     }
 
     private static async Task RecordBrowserSessionAsync(
-        HttpContext context, ISessionStore sessions, LifeOsOptions settings, CancellationToken cancellationToken)
+        HttpContext context, string? explicitUserId, ISessionStore sessions, LifeOsOptions settings, CancellationToken cancellationToken)
     {
-        var userId = await GetAuthenticatedUserIdAsync(context);
+        var userId = explicitUserId ?? await GetAuthenticatedUserIdAsync(context);
         if (userId is null) return;
 
         var sid = $"sid-{Guid.NewGuid():N}";
@@ -1222,7 +1509,7 @@ internal static class IdentityWeb
         if (user is not null)
         {
             await signInManager.SignInAsync(user, isPersistent: false);
-            await RecordBrowserSessionAsync(context, sessions, options.Value, cancellationToken);
+            await RecordBrowserSessionAsync(context, user.Id, sessions, options.Value, cancellationToken);
         }
 
         return Results.Ok(new { returnUrl = ResolveReturnUrl(payload.ReturnUrl, options.Value.PortalUrl) });
@@ -1299,7 +1586,7 @@ internal static class IdentityWeb
     }
 
     private static async Task<IResult> AuthorizeAsync(
-        HttpContext context, ISessionStore store, IOptions<LifeOsOptions> options, CancellationToken ct)
+        HttpContext context, ISessionStore store, IAppCatalog catalog, IOptions<LifeOsOptions> options, CancellationToken ct)
     {
         var login = await context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var subject = login.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -1307,23 +1594,43 @@ internal static class IdentityWeb
             return Results.Challenge(new AuthenticationProperties { RedirectUri = context.Request.Path + context.Request.QueryString },
                 [IdentityConstants.ApplicationScheme]);
 
-        var (_, locked) = await GetUnlockedUserAsync(context, store, ct);
+        var (activeUserId, locked) = await GetUnlockedUserAsync(context, store, ct);
         if (locked)
-            return Results.Redirect("/apps?locked=1");
+        {
+            var returnUrl = Uri.EscapeDataString(context.Request.Path + context.Request.QueryString);
+            return Results.Redirect($"/apps?locked=1&returnUrl={returnUrl}");
+        }
+        if (activeUserId is null)
+        {
+            await context.SignOutAsync(IdentityConstants.ApplicationScheme);
+            context.Response.Cookies.Delete(SessionCookieName);
+            return Results.Challenge(new AuthenticationProperties { RedirectUri = context.Request.Path + context.Request.QueryString },
+                [IdentityConstants.ApplicationScheme]);
+        }
 
         var request = context.GetOpenIddictServerRequest();
         if (request is null)
             return Results.BadRequest(new { error = "The OpenID Connect authorization request could not be retrieved." });
 
+        if (!LifeOS.Identity.Presentation.SessionSecurityPolicy.IsClientEnabledForAuthorize(catalog, request.ClientId))
+            return Results.Forbid(authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+
+        var grantedScopes = request.GetScopes().Intersect(options.Value.AllowedScopes, StringComparer.Ordinal).ToList();
         var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         identity.AddClaim(new Claim(Claims.Subject, subject).SetDestinations(Destinations.AccessToken, Destinations.IdentityToken));
-        if (login.Principal?.Identity?.Name is { } name)
-            identity.AddClaim(new Claim(Claims.PreferredUsername, name).SetDestinations(Destinations.IdentityToken));
-        if (login.Principal?.FindFirstValue(ClaimTypes.Email) is { } email)
+        if (grantedScopes.Contains(Scopes.Profile, StringComparer.Ordinal))
+        {
+            if (login.Principal?.Identity?.Name is { } name)
+                identity.AddClaim(new Claim(Claims.PreferredUsername, name).SetDestinations(Destinations.IdentityToken));
+            if (login.Principal?.FindFirstValue(ClaimTypes.Name) is { } fullName)
+                identity.AddClaim(new Claim(Claims.Name, fullName).SetDestinations(Destinations.IdentityToken));
+        }
+        if (grantedScopes.Contains(Scopes.Email, StringComparer.Ordinal) && login.Principal?.FindFirstValue(ClaimTypes.Email) is { } email)
             identity.AddClaim(new Claim(Claims.Email, email).SetDestinations(Destinations.IdentityToken));
-        if (login.Principal?.FindFirstValue(ClaimTypes.Name) is { } fullName)
-            identity.AddClaim(new Claim(Claims.Name, fullName).SetDestinations(Destinations.IdentityToken));
-        identity.SetScopes(request.GetScopes().Intersect(options.Value.AllowedScopes, StringComparer.Ordinal));
+
+        identity.SetScopes(grantedScopes);
+        if (!string.IsNullOrWhiteSpace(request.ClientId))
+            identity.SetResources(request.ClientId);
         return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
@@ -1338,14 +1645,11 @@ internal static class IdentityWeb
         HttpContext context, ISessionStore sessions, CancellationToken cancellationToken)
     {
         var userId = await GetAuthenticatedUserIdAsync(context);
-        if (userId is null) return (null, false);
-
         var sid = context.Request.Cookies[SessionCookieName];
-        if (string.IsNullOrEmpty(sid)) return (userId, false);
-
-        var state = await sessions.GetSessionStateAsync(sid, userId, cancellationToken);
-        if (!state.IsActive) return (null, false);
-        return (userId, state.IsLocked);
+        var result = await LifeOS.Identity.Presentation.SessionSecurityPolicy.ResolveActiveSessionAsync(userId, sid, sessions, cancellationToken);
+        if (result.UserId is not null && !string.IsNullOrEmpty(sid))
+            await sessions.TouchSessionAsync(sid, cancellationToken);
+        return result;
     }
 
     private static bool SecretMatches(string expected, string? provided)
@@ -1369,4 +1673,6 @@ internal static class IdentityWeb
     private sealed record BootstrapAdminPayload(string? SecretKey);
     private sealed record PromoteAdminPayload(string? Identifier);
     private sealed record UpdateProfilePayload(string? Name, string? DateOfBirth);
+    private sealed record ChangePasswordPayload(string? CurrentPassword, string? NewPassword);
+    private sealed record DeleteAccountPayload(string? Password);
 }
